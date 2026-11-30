@@ -1,0 +1,17 @@
+.git
+.env
+**/.env
+node_modules
+dist
+Server/venv
+Server/__pycache__
+Server/*.db
+Server/folder_info.json
+Server/models.json
+Server/Models/**/*.pth
+Server/Models/**/*.index
+Server/Models/**/*.pt
+Server/Models/**/*.onnx
+Server/Models/**/*.safetensors
+Server/Models/**/*.bin
+Server/rmvpe.pt

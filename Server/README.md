@@ -46,6 +46,38 @@ tidak digunakan oleh server; format daftar model lama, jika diperlukan, berada d
    hasil awal memiliki jeda beberapa detik. Untuk Live, mulai ulang server setelah memasang
    dependensi yang diperbarui.
 
+## Deployment backend
+
+Deploy backend di server Linux terpisah yang mendukung Docker, WebSocket, dan volume
+persisten. Dari root repo, buat image dengan `docker build -f Server/Dockerfile -t suaraku-api .`.
+Petakan volume persisten ke `/data` dan set `SUARAKU_DB=/data/suaraku.db`. Sediakan folder
+model terpisah dengan `folder_info.json` dan `Models/`, mount ke `/model-data`, lalu set
+`SUARAKU_MODEL_ROOT=/model-data`. File bobot sengaja tidak disimpan di Git.
+
+Salin `Server/.env.example` ke `Server/.env` di server, isi nilai yang sesuai, lalu jalankan:
+
+    docker run -d --name suaraku-api --restart unless-stopped -p 127.0.0.1:8000:8000 \
+      --env-file Server/.env \
+      -v suaraku-data:/data \
+      -v /path/di/server/model-data:/model-data:ro \
+      suaraku-api
+
+Pasang reverse proxy HTTPS yang meneruskan WebSocket `/live`. Pastikan port publik tidak
+terbuka tanpa TLS; gunakan URL HTTPS backend untuk frontend dan callback Midtrans.
+
+Isi environment host (jangan commit nilai rahasia) dengan `MIDTRANS_SERVER_KEY` berupa
+Server Key Sandbox, `SUARAKU_FRONTEND_URL` berupa URL
+frontend, dan `SUARAKU_ALLOWED_ORIGINS` dengan origin frontend. Contoh origin Netlify:
+`https://nama-aplikasi.netlify.app`, tanpa path atau trailing slash. Atur Payment
+Notification URL di dashboard Midtrans Sandbox ke
+`https://URL-BACKEND/payments/midtrans/notification` dan Finish Redirect URL ke
+`https://URL-FRONTEND/#/langganan`.
+
+Frontend Netlify atau Vercel juga memerlukan `VITE_API_URL` dan `VITE_RVC_URL` yang
+menunjuk ke URL backend HTTPS. Di Netlify, set kedua nilai tersebut di environment
+variables site lalu deploy ulang frontend setelah mengubahnya. Periksa
+`https://URL-BACKEND/health` dan pastikan host mendukung koneksi WebSocket untuk Live.
+
 ## Merekam dari handphone (HTTPS lokal)
 
 Browser handphone hanya memberi akses mikrofon pada halaman HTTPS tepercaya atau
@@ -76,9 +108,10 @@ Server menyimpan akun, session, paket, dan masa aktif Premium di `Server/suaraku
 Setiap akun baru memperoleh trial Premium selama 90 hari; trial dicatat di tabel
 `payments` dengan status `trial`. Akses RVC otomatis berakhir saat masa trial habis.
 Endpoint RVC `/convert` dan `/live` hanya menerima pengguna dengan Premium aktif.
-Pembelian melalui `/payments/demo` adalah simulasi dan tidak menarik pembayaran nyata.
-Untuk produksi, hubungkan halaman langganan ke gateway pembayaran dan verifikasi status
-pembayaran melalui webhook sebelum memperpanjang Premium.
+Pembayaran dibuat melalui Midtrans Snap Sandbox. Endpoint webhook memverifikasi signature,
+memeriksa status transaksi ke API Midtrans, dan hanya memperpanjang Premium untuk transaksi
+berhasil. Sandbox tidak menarik pembayaran nyata; pembayaran produksi membutuhkan
+persetujuan dan konfigurasi akun merchant terpisah.
 
 Jika belum ada model terverifikasi, server hanya menampilkan model demo (perlu ffmpeg).
 Demo dipakai untuk menguji alur upload dan pemutaran hasil, bukan konversi AI.

@@ -1,7 +1,12 @@
 import os
+import hashlib
+import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 db_fd, test_db_path = tempfile.mkstemp(suffix=".db")
 os.close(db_fd)
@@ -51,6 +56,203 @@ class RegistrationTrialTests(unittest.TestCase):
                 (user["id"],),
             ).fetchall()
         self.assertEqual([tuple(row) for row in trials], [("3_month_trial", 0, "trial")])
+
+    def create_user_and_payment(self, email):
+        client = TestClient(main.app)
+        user_response = client.post(
+            "/auth/register",
+            data={"name": "Sandbox User", "email": email, "password": "secure-password"},
+        )
+        self.assertEqual(user_response.status_code, 200)
+        token = user_response.json()["token"]
+        with patch.dict(os.environ, {
+            "MIDTRANS_SERVER_KEY": "sandbox-test-key",
+            "SUARAKU_FRONTEND_URL": "https://suaraku.example",
+        }):
+            with patch.object(main, "midtrans_request", return_value={
+                "redirect_url": "https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token",
+            }):
+                payment_response = client.post(
+                    "/payments/midtrans/create",
+                    data={"months": "1"},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        self.assertEqual(payment_response.status_code, 201)
+        return client, token, user_response.json()["user"], payment_response.json()["order_id"]
+
+    def test_midtrans_payment_stays_pending_until_verified_and_is_idempotent(self):
+        client, token, user, order_id = self.create_user_and_payment(
+            "sandbox-payment@example.test"
+        )
+        with main.db() as conn:
+            payment = conn.execute(
+                "SELECT status, amount, provider FROM payments WHERE order_id=?",
+                (order_id,),
+            ).fetchone()
+        self.assertEqual(tuple(payment), ("pending", 49000, "midtrans"))
+        account_before_payment = client.get(
+            "/auth/account",
+            headers={"Authorization": f"Bearer {token}"},
+        ).json()
+        self.assertEqual(account_before_payment["premium_until"], user["premium_until"])
+
+        payload = {
+            "order_id": order_id,
+            "status_code": "200",
+            "gross_amount": "49000.00",
+        }
+        payload["signature_key"] = hashlib.sha512(
+            f"{order_id}20049000.00sandbox-test-key".encode("utf-8")
+        ).hexdigest()
+        verified_status = {
+            "order_id": order_id,
+            "currency": "IDR",
+            "gross_amount": "49000.00",
+            "transaction_status": "settlement",
+            "fraud_status": "accept",
+        }
+
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "sandbox-test-key"}):
+            with patch.object(main, "midtrans_request", return_value=verified_status) as request:
+                notification = client.post(
+                    "/payments/midtrans/notification",
+                    json=payload,
+                )
+                self.assertEqual(notification.status_code, 200)
+                self.assertEqual(notification.json()["status"], "paid")
+                duplicate = client.post("/payments/midtrans/notification", json=payload)
+                self.assertEqual(duplicate.status_code, 200)
+                self.assertEqual(request.call_count, 1)
+
+        account = client.get(
+            "/auth/account",
+            headers={"Authorization": f"Bearer {token}"},
+        ).json()
+        self.assertTrue(account["premium"])
+        original_until = datetime.fromisoformat(user["premium_until"])
+        extended_until = datetime.fromisoformat(account["premium_until"])
+        self.assertGreaterEqual(extended_until - original_until, timedelta(days=29))
+        with main.db() as conn:
+            payment = conn.execute(
+                "SELECT status FROM payments WHERE order_id=?",
+                (order_id,),
+            ).fetchone()
+        self.assertEqual(payment["status"], "paid")
+
+    def test_midtrans_notification_rejects_invalid_signature(self):
+        client, _, _, order_id = self.create_user_and_payment(
+            "bad-signature@example.test"
+        )
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "sandbox-test-key"}):
+            with patch.object(main, "midtrans_request") as request:
+                response = client.post(
+                    "/payments/midtrans/notification",
+                    json={
+                        "order_id": order_id,
+                        "status_code": "200",
+                        "gross_amount": "49000.00",
+                        "signature_key": "invalid",
+                    },
+                )
+        self.assertEqual(response.status_code, 403)
+        request.assert_not_called()
+
+    def test_midtrans_capture_is_not_paid_until_fraud_status_is_accepted(self):
+        client, token, user, order_id = self.create_user_and_payment(
+            "pending-capture@example.test"
+        )
+        payload = {
+            "order_id": order_id,
+            "status_code": "200",
+            "gross_amount": "49000.00",
+        }
+        payload["signature_key"] = hashlib.sha512(
+            f"{order_id}20049000.00sandbox-test-key".encode("utf-8")
+        ).hexdigest()
+
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "sandbox-test-key"}):
+            with patch.object(main, "midtrans_request", return_value={
+                "order_id": order_id,
+                "currency": "IDR",
+                "gross_amount": "49000.00",
+                "transaction_status": "capture",
+                "fraud_status": "challenge",
+            }):
+                response = client.post("/payments/midtrans/notification", json=payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "pending")
+        account = client.get(
+            "/auth/account",
+            headers={"Authorization": f"Bearer {token}"},
+        ).json()
+        self.assertEqual(account["premium_until"], user["premium_until"])
+
+    def test_models_can_be_loaded_from_external_persistent_directory(self):
+        with tempfile.TemporaryDirectory() as model_root:
+            group_dir = os.path.join(model_root, "Models", "authorized")
+            model_dir = os.path.join(group_dir, "voice")
+            os.makedirs(model_dir)
+            with open(os.path.join(model_root, "folder_info.json"), "w", encoding="utf-8") as file:
+                json.dump({"authorized": {"folder_path": "authorized"}}, file)
+            with open(os.path.join(group_dir, "model_info.json"), "w", encoding="utf-8") as file:
+                json.dump({
+                    "voice": {
+                        "enable": True,
+                        "model_path": "voice.pth",
+                        "owner": "Test Owner",
+                        "consent_verified": True,
+                    },
+                }, file)
+            with open(os.path.join(model_dir, "voice.pth"), "wb") as file:
+                file.write(b"test model")
+
+            with patch.object(main, "MODEL_ROOT", model_root):
+                models = main.scan_models()
+
+        self.assertEqual(len(models), 1)
+        self.assertEqual(models[0]["id"], "authorized/voice")
+        self.assertEqual(models[0]["problems"], [])
+
+    def test_existing_database_gets_payment_order_id_migration(self):
+        db_fd, legacy_db_path = tempfile.mkstemp(suffix=".db")
+        os.close(db_fd)
+        try:
+            with closing(sqlite3.connect(legacy_db_path)) as conn:
+                with conn:
+                    conn.executescript("""
+                    CREATE TABLE users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        email TEXT NOT NULL UNIQUE,
+                        password_hash TEXT NOT NULL,
+                        premium_until TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE sessions (
+                        token TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE payments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL,
+                        plan TEXT NOT NULL,
+                        amount INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    """)
+            with patch.object(main, "DB_PATH", legacy_db_path):
+                main.init_db()
+            with closing(sqlite3.connect(legacy_db_path)) as conn:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(payments)")}
+                indexes = {row[1] for row in conn.execute("PRAGMA index_list(payments)")}
+            self.assertIn("order_id", columns)
+            self.assertIn("idx_payments_order_id", indexes)
+        finally:
+            os.remove(legacy_db_path)
 
 
 if __name__ == "__main__":

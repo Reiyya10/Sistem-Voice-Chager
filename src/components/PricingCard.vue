@@ -11,6 +11,6 @@ defineEmits(['pick'])
     <ul class="my-6 flex-1 space-y-2 text-sm">
       <li v-for="f in plan.features" :key="f"><i class="fa-solid fa-check mr-2 text-emerald-400"></i>{{ f }}</li>
     </ul>
-    <button :class="plan.popular ? 'btn-primary' : 'btn-ghost'" :disabled="current" @click="$emit('pick', plan)">{{ current ? 'Paket Saat Ini' : plan.monthly ? 'Pilih ' + plan.name : 'Mulai Gratis' }}</button>
+    <button :class="plan.popular ? 'btn-primary' : 'btn-ghost'" @click="$emit('pick', plan)">{{ current ? 'Perpanjang ' + plan.name : plan.monthly ? 'Pilih ' + plan.name : 'Mulai Gratis' }}</button>
   </div>
 </template>

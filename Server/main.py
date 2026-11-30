@@ -3,25 +3,49 @@
 - Model "demo" memakai ffmpeg (tanpa AI) untuk menguji koneksi web ke server.
 - Model RVC dibaca dari folder_info.json + Models/<grup>/model_info.json (atau models.json lama),
   dan hanya dilayani bila ada "owner" (pemilik/pemberi izin) dan "consent_verified": true."""
-import asyncio, hashlib, importlib.util, json, logging, math, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading
+import asyncio, base64, hashlib, hmac, importlib.util, json, logging, math, os, re, secrets, shutil, sqlite3, subprocess, tempfile, threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
+from uuid import uuid4
 import numpy as np
-from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, WebSocket, WebSocketDisconnect, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SUARAKU_DB", os.path.join(BASE, "suaraku.db"))
+MODEL_ROOT = os.environ.get("SUARAKU_MODEL_ROOT", BASE)
 MAX_BYTES = 10 * 1024 * 1024
 TRIAL_DAYS = 90
 DEMO = {"id": "demo", "name": "Demo server (tanpa AI, tes koneksi)", "owner": "SuaraKu", "license": "Bawaan"}
 logger = logging.getLogger(__name__)
 
+LOCAL_ORIGIN_PATTERN = r"https?://(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}):\d+"
+LOCAL_ORIGIN_RE = re.compile(LOCAL_ORIGIN_PATTERN)
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.environ.get("SUARAKU_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
+
+def origin_allowed(origin):
+    return not origin or origin in ALLOWED_ORIGINS or bool(LOCAL_ORIGIN_RE.fullmatch(origin))
+
+
 app = FastAPI(title="SuaraKu RVC")
-app.add_middleware(CORSMiddleware, allow_origin_regex=r"http://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+):\d+",
-                   allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=LOCAL_ORIGIN_PATTERN,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 _converter = None
 _converter_device = None
@@ -68,9 +92,16 @@ def init_db():
             status TEXT NOT NULL,
             provider TEXT NOT NULL,
             created_at TEXT NOT NULL,
+            order_id TEXT,
             FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
         );
         """)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+        if "order_id" not in columns:
+            conn.execute("ALTER TABLE payments ADD COLUMN order_id TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_order_id ON payments(order_id)"
+        )
 
 
 def hash_password(password, salt=None):
@@ -284,12 +315,12 @@ def scan_models():
     Sumber 1: folder_info.json -> Models/<folder>/model_info.json
     Sumber 2 (lama): models.json berupa list."""
     found = []
-    folders = _read_json(os.path.join(BASE, "folder_info.json"), {})
+    folders = _read_json(os.path.join(MODEL_ROOT, "folder_info.json"), {})
     for group, g in (folders.items() if isinstance(folders, dict) else []):
         if not g.get("enable", True):
             continue
         gdir = os.path.join("Models", g.get("folder_path", group))
-        info = _read_json(os.path.join(BASE, gdir, "model_info.json"), {})
+        info = _read_json(os.path.join(MODEL_ROOT, gdir, "model_info.json"), {})
         for key, m in (info.items() if isinstance(info, dict) else []):
             if not m.get("enable", True):
                 continue
@@ -299,19 +330,23 @@ def scan_models():
                 "id": f"{group}/{key}", "name": m.get("title", key),
                 "owner": m.get("owner", ""), "author": m.get("author", ""),
                 "license": m.get("license", ""), "consent_verified": m.get("consent_verified"),
-                "model": os.path.join(mdir, m.get("model_path", "")),
-                "index": os.path.join(mdir, idx) if idx else "",
+                "model": os.path.join(MODEL_ROOT, mdir, m.get("model_path", "")),
+                "index": os.path.join(MODEL_ROOT, mdir, idx) if idx else "",
             })
-    legacy = _read_json(os.path.join(BASE, "models.json"), [])
+    legacy = _read_json(os.path.join(MODEL_ROOT, "models.json"), [])
     found += [m for m in legacy if isinstance(m, dict) and m.get("id")] if isinstance(legacy, list) else []
 
     for m in found:
         p = []
+        if m.get("model") and not os.path.isabs(m["model"]):
+            m["model"] = os.path.join(MODEL_ROOT, m["model"])
+        if m.get("index") and not os.path.isabs(m["index"]):
+            m["index"] = os.path.join(MODEL_ROOT, m["index"])
         if m.get("consent_verified") is not True: p.append("consent_verified bukan true")
         if not str(m.get("owner", "")).strip(): p.append("owner (pemilik suara) kosong")
-        if not m.get("model") or not os.path.isfile(os.path.join(BASE, m["model"])):
+        if not m.get("model") or not os.path.isfile(m["model"]):
             p.append("file model tidak ditemukan: " + str(m.get("model")))
-        if m.get("index") and not os.path.isfile(os.path.join(BASE, m["index"])):
+        if m.get("index") and not os.path.isfile(m["index"]):
             m["index"] = ""  # index opsional; abaikan bila hilang
         m["problems"] = p
     return found
@@ -416,33 +451,222 @@ def logout(authorization: str = Header(default="")):
     return {"status": "logged_out"}
 
 
-@app.post("/payments/demo")
-def purchase_premium(months: int = Form(...), authorization: str = Header(default="")):
+def midtrans_server_key():
+    key = os.environ.get("MIDTRANS_SERVER_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "Midtrans Sandbox belum dikonfigurasi di server.")
+    return key
+
+
+def midtrans_request(method, path, payload=None):
+    server_key = midtrans_server_key()
+    encoded_key = base64.b64encode(f"{server_key}:".encode("utf-8")).decode("ascii")
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = Request(
+        "https://app.sandbox.midtrans.com" + path
+        if path.startswith("/snap/")
+        else "https://api.sandbox.midtrans.com" + path,
+        data=body,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Basic {encoded_key}",
+        },
+        method=method,
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        logger.warning("Midtrans Sandbox returned HTTP %s", exc.code)
+        raise HTTPException(502, "Gateway Midtrans Sandbox menolak permintaan.") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        logger.exception("Could not reach Midtrans Sandbox")
+        raise HTTPException(502, "Tidak dapat menghubungi Midtrans Sandbox.") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.exception("Midtrans Sandbox returned invalid JSON")
+        raise HTTPException(502, "Respons Midtrans Sandbox tidak valid.") from exc
+    if not isinstance(result, dict):
+        raise HTTPException(502, "Respons Midtrans Sandbox tidak valid.")
+    return result
+
+
+def valid_midtrans_signature(payload, server_key):
+    order_id = payload.get("order_id")
+    status_code = payload.get("status_code")
+    gross_amount = payload.get("gross_amount")
+    signature = payload.get("signature_key")
+    if not all(value is not None for value in (order_id, status_code, gross_amount, signature)):
+        return False
+    source = f"{order_id}{status_code}{gross_amount}{server_key}".encode("utf-8")
+    expected = hashlib.sha512(source).hexdigest()
+    return hmac.compare_digest(str(signature), expected)
+
+
+def midtrans_result_is_paid(result):
+    return result.get("transaction_status") == "settlement" or (
+        result.get("transaction_status") == "capture"
+        and result.get("fraud_status") == "accept"
+    )
+
+
+def apply_midtrans_status(order_id, result):
+    if result.get("order_id") != order_id or result.get("currency") != "IDR":
+        raise HTTPException(502, "Status transaksi Midtrans tidak cocok.")
+    try:
+        paid_amount = Decimal(str(result.get("gross_amount")))
+    except (InvalidOperation, ValueError):
+        raise HTTPException(502, "Nominal transaksi Midtrans tidak valid.")
+
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        payment = conn.execute(
+            """SELECT p.*, u.premium_until FROM payments p
+               JOIN users u ON u.id=p.user_id
+               WHERE p.order_id=? AND p.provider='midtrans'""",
+            (order_id,),
+        ).fetchone()
+        if not payment:
+            raise HTTPException(404, "Transaksi tidak ditemukan.")
+        if paid_amount != Decimal(payment["amount"]):
+            raise HTTPException(502, "Nominal transaksi Midtrans tidak cocok.")
+
+        status = payment["status"]
+        if status != "paid":
+            transaction_status = result.get("transaction_status")
+            if midtrans_result_is_paid(result):
+                days_by_plan = {"1_month": 30, "12_month": 365}
+                days = days_by_plan.get(payment["plan"])
+                if not days:
+                    raise HTTPException(500, "Paket pembayaran tidak valid.")
+                now = datetime.now(timezone.utc)
+                premium_until = None
+                if payment["premium_until"]:
+                    try:
+                        existing = datetime.fromisoformat(payment["premium_until"])
+                        if existing.tzinfo is None:
+                            existing = existing.replace(tzinfo=timezone.utc)
+                        if existing > now:
+                            premium_until = existing
+                    except ValueError:
+                        pass
+                premium_until = (premium_until or now) + timedelta(days=days)
+                conn.execute(
+                    "UPDATE users SET premium_until=? WHERE id=?",
+                    (premium_until.isoformat(), payment["user_id"]),
+                )
+                status = "paid"
+            elif transaction_status in {"deny", "cancel", "expire"}:
+                status = "failed"
+            elif status != "failed":
+                status = "pending"
+            conn.execute(
+                "UPDATE payments SET status=? WHERE order_id=?",
+                (status, order_id),
+            )
+
+        user = conn.execute(
+            "SELECT * FROM users WHERE id=?", (payment["user_id"],)
+        ).fetchone()
+        return {"status": status, "user": account_payload(dict(user))}
+
+
+def refresh_midtrans_payment(order_id, user_id=None):
+    with db() as conn:
+        payment = conn.execute(
+            "SELECT user_id, status FROM payments WHERE order_id=? AND provider='midtrans'",
+            (order_id,),
+        ).fetchone()
+    if not payment or user_id is not None and payment["user_id"] != user_id:
+        raise HTTPException(404, "Transaksi tidak ditemukan.")
+    if payment["status"] == "paid":
+        with db() as conn:
+            user = conn.execute(
+                "SELECT * FROM users WHERE id=?", (payment["user_id"],)
+            ).fetchone()
+        return {"status": "paid", "user": account_payload(dict(user))}
+
+    result = midtrans_request("GET", f"/v2/{quote(order_id, safe='')}/status")
+    return apply_midtrans_status(order_id, result)
+
+
+@app.post("/payments/midtrans/create", status_code=201)
+def create_midtrans_payment(months: int = Form(...), authorization: str = Header(default="")):
     if months not in {1, 12}:
         raise HTTPException(400, "Pilih paket 1 bulan atau 1 tahun.")
     user = current_user(authorization)
+    midtrans_server_key()
     amount = 49000 if months == 1 else 499000
-    now = datetime.now(timezone.utc)
-    current_end = None
-    if user.get("premium_until"):
-        try:
-            parsed = datetime.fromisoformat(user["premium_until"])
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            if parsed > now:
-                current_end = parsed
-        except ValueError:
-            pass
-    premium_until = (current_end or now) + timedelta(days=30 if months == 1 else 365)
+    plan = f"{months}_month"
+    order_id = f"suara-{uuid4().hex}"
+    frontend_url = os.environ.get(
+        "SUARAKU_FRONTEND_URL", "http://localhost:5173"
+    ).strip().rstrip("/")
+    frontend_parts = urlsplit(frontend_url)
+    if frontend_parts.scheme not in {"http", "https"} or not frontend_parts.netloc:
+        raise HTTPException(503, "SUARAKU_FRONTEND_URL belum dikonfigurasi dengan benar.")
+
     with db() as conn:
-        conn.execute("UPDATE users SET premium_until=? WHERE id=?", (premium_until.isoformat(), user["id"]))
         conn.execute(
-            "INSERT INTO payments(user_id,plan,amount,status,provider,created_at) VALUES(?,?,?,?,?,?)",
-            (user["id"], f"{months}_month" if months == 1 else "12_month",
-             amount, "paid_demo", "demo", now.isoformat()),
+            """INSERT INTO payments(user_id,plan,amount,status,provider,created_at,order_id)
+               VALUES(?,?,?,?,?,?,?)""",
+            (
+                user["id"], plan, amount, "pending", "midtrans",
+                datetime.now(timezone.utc).isoformat(), order_id,
+            ),
         )
-        updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-    return {"status": "active", "user": account_payload(dict(updated))}
+
+    try:
+        result = midtrans_request("POST", "/snap/v1/transactions", {
+            "transaction_details": {
+                "order_id": order_id,
+                "gross_amount": amount,
+            },
+            "item_details": [{
+                "id": f"premium-{months}",
+                "price": amount,
+                "quantity": 1,
+                "name": f"SuaraKu Premium {months} bulan",
+            }],
+            "customer_details": {
+                "first_name": user["name"],
+                "email": user["email"],
+            },
+            "callbacks": {
+                "finish": f"{frontend_url}/#/langganan",
+            },
+        })
+        checkout_url = result.get("redirect_url", "")
+        checkout_parts = urlsplit(checkout_url)
+        if checkout_parts.scheme != "https" or checkout_parts.netloc != "app.sandbox.midtrans.com":
+            raise HTTPException(502, "URL pembayaran Midtrans Sandbox tidak valid.")
+    except HTTPException:
+        with db() as conn:
+            conn.execute(
+                "UPDATE payments SET status='failed' WHERE order_id=? AND status='pending'",
+                (order_id,),
+            )
+        raise
+    return {"order_id": order_id, "redirect_url": checkout_url}
+
+
+@app.get("/payments/midtrans/status")
+def midtrans_payment_status(order_id: str, authorization: str = Header(default="")):
+    user = current_user(authorization)
+    return refresh_midtrans_payment(order_id, user["id"])
+
+
+@app.post("/payments/midtrans/notification")
+def midtrans_notification(payload: dict = Body(...)):
+    if not isinstance(payload, dict) or not valid_midtrans_signature(
+        payload, midtrans_server_key()
+    ):
+        raise HTTPException(403, "Notifikasi pembayaran Midtrans tidak valid.")
+    order_id = payload.get("order_id")
+    if not isinstance(order_id, str) or not order_id:
+        raise HTTPException(400, "Order ID notifikasi tidak valid.")
+    result = refresh_midtrans_payment(order_id)
+    return {"status": result["status"]}
 
 
 @app.post("/convert")
@@ -595,7 +819,7 @@ def convert_live_chunk(raw_audio, model, settings):
 @app.websocket("/live")
 async def live_convert(websocket: WebSocket):
     origin = websocket.headers.get("origin", "")
-    if origin and not re.fullmatch(r"http://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+):\d+", origin):
+    if not origin_allowed(origin):
         await websocket.close(code=1008)
         return
 

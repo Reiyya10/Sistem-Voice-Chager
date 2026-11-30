@@ -202,14 +202,24 @@ export async function apiLogout(clear = true) {
 export async function apiPurchasePremium(months) {
   const body = new FormData()
   body.append('months', String(months))
-  const response = await fetch(API + '/payments/demo', {
+  const response = await fetch(API + '/payments/midtrans/create', {
     method: 'POST',
     headers: { Authorization: `Bearer ${store.accessToken}` },
     body,
   })
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || 'Pembelian gagal.')
-  applyUser(data.user)
+  if (!response.ok) throw new Error(data.detail || 'Pembayaran gagal dibuat.')
+  return data
+}
+
+export async function apiMidtransStatus(orderId) {
+  const params = new URLSearchParams({ order_id: orderId })
+  const response = await fetch(`${API}/payments/midtrans/status?${params}`, {
+    headers: { Authorization: `Bearer ${store.accessToken}` },
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.detail || 'Status pembayaran gagal diperiksa.')
+  if (data.user) applyUser(data.user)
   return data
 }
 
