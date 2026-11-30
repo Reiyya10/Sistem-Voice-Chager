@@ -49,6 +49,9 @@ taruh password, token rahasia, atau Midtrans Server Key di sana. Vite proxy pada
 `vite.config.js` hanya aktif saat development. Deploy ulang setelah mengubah environment
 variables. Router menggunakan URL hash (`/#/...`), jadi tidak perlu aturan rewrite SPA.
 
+Panduan lengkap VPS (Docker Compose + HTTPS otomatis dengan Caddy, opsi GPU) ada di
+`deploy/README.md`.
+
 Backend FastAPI/RVC harus berjalan terpisah di server Linux yang mendukung Docker,
 WebSocket, dan penyimpanan persisten. Netlify/Vercel hanya menayangkan frontend dan tidak
 menjalankan backend RVC ini. Dari root repo, buat image backend dengan:
