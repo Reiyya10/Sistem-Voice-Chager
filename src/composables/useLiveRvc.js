@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref } from 'vue'
-import { rvcLiveUrl } from '../Audio/rvc.js'
+import { rvcLiveUrl } from '../audio/rvc.js'
 
 const SAMPLE_RATE = 16000
 const CHUNK_SECONDS = 4

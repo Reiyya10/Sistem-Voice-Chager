@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import CharacterCard from '../components/CharacterCard.vue'
 import { characters, store, toast } from '../store'
-import { rvcModels as fetchRvcModels, rvcModelCoverUrl } from '../Audio/rvc.js'
+import { rvcModels as fetchRvcModels, rvcModelCoverUrl } from '../audio/rvc.js'
 const router = useRouter()
 const q = ref(''), filter = ref('Semua'), sel = ref(characters[0])
 const tab = ref('karakter'), rvcModels = ref([]), selectedRvcModel = ref(null), rvcLoading = ref(false), rvcError = ref('')

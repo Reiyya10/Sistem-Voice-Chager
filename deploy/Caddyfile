@@ -1,0 +1,8 @@
+# Caddy membuat sertifikat HTTPS otomatis dan meneruskan WebSocket (/live) tanpa konfigurasi tambahan.
+{$SUARAKU_API_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy api:8000
+}

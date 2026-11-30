@@ -4,7 +4,7 @@ import { useLiveVoice } from '../composables/useLiveVoice'
 import { useLiveRvc } from '../composables/useLiveRvc'
 import { store, toast } from '../store'
 import { presets, names } from '../audio/presets'
-import { rvcModelCoverUrl, rvcStatus } from '../Audio/rvc.js'
+import { rvcModelCoverUrl, rvcStatus } from '../audio/rvc.js'
 
 const browserLive = useLiveVoice()
 const rvcLive = useLiveRvc()

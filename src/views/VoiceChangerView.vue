@@ -8,7 +8,7 @@ import LiveVoice from '../components/LiveVoice.vue'
 import { presets } from '../audio/presets.js'
 import { processAudio } from '../audio/processor.js'
 import { store, toast, addRecording } from '../store.js'
-import { rvcStatus, rvcConvert, rvcModelCoverUrl } from '../Audio/rvc.js'
+import { rvcStatus, rvcConvert, rvcModelCoverUrl } from '../audio/rvc.js'
 const router = useRouter()
 const mode = ref('rekam')
 const useRvc = computed(() => Boolean(store.rvcModelId))

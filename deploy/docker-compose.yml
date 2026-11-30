@@ -1,0 +1,49 @@
+# Backend SuaraKu (FastAPI + RVC) dengan HTTPS otomatis via Caddy (Let's Encrypt).
+# Jalankan dari folder deploy/:   docker compose up -d --build
+# Dengan GPU NVIDIA:              docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+name: suaraku
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: Server/Dockerfile
+    image: suaraku-api
+    restart: unless-stopped
+    env_file:
+      - ../Server/.env
+    environment:
+      SUARAKU_DB: /data/suaraku.db
+      SUARAKU_MODEL_ROOT: /model-data
+    volumes:
+      - suaraku-data:/data
+      - ${SUARAKU_MODEL_DIR:-/opt/suaraku/model-data}:/model-data:ro
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request;assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health'))['status']=='ok'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SUARAKU_API_DOMAIN: ${SUARAKU_API_DOMAIN:?Isi SUARAKU_API_DOMAIN di deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  suaraku-data:
+  caddy-data:
+  caddy-config:
