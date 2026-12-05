@@ -33,57 +33,70 @@ src/store.js   : state (plan, credits, karakter terpilih)
 
 ## Deploy ke Netlify dan server backend
 
-Frontend adalah static site dan dapat di-deploy ke Netlify. File `netlify.toml` sudah
-mengatur **Build command** `npm run build`, **Publish directory** `dist`, dan Node.js 22.
-Hubungkan repo Git di Netlify (**Add new site > Import an existing project**) dan biarkan
-**Base directory** kosong karena `package.json` berada di root repo. Tambahkan environment
-variables berikut di **Site configuration > Environment variables**:
+Aplikasi dibagi menjadi dua bagian:
 
-    VITE_API_URL=https://URL-BACKEND
-    VITE_RVC_URL=https://URL-BACKEND
+| Bagian | Berjalan di | Isi |
+|---|---|---|
+| Tampilan + akun + pembayaran | Netlify | `dist/` dan Netlify Function `netlify/functions/api.mjs` (`/api/*`), data di Netlify Blobs |
+| Konversi RVC + Live RVC | Server Python terpisah (`Server/`) | FastAPI + model RVC + GPU, diakses lewat HTTPS publik |
 
-Keduanya harus menunjuk ke backend HTTPS publik tanpa trailing slash. `VITE_API_URL`
-dipakai untuk akun dan pembayaran; `VITE_RVC_URL` untuk model, konversi, dan WebSocket
-Live. Nilai `VITE_*` masuk ke bundle frontend dan dapat dilihat publik, jadi jangan
-taruh password, token rahasia, atau Midtrans Server Key di sana. Vite proxy pada
-`vite.config.js` hanya aktif saat development. Deploy ulang setelah mengubah environment
-variables. Router menggunakan URL hash (`/#/...`), jadi tidak perlu aturan rewrite SPA.
+RVC tidak bisa dijalankan di Netlify karena membutuhkan Python, PyTorch, GPU, model sekitar 4 GB,
+dan WebSocket. Server RVC tidak menyimpan akun; ia menanyakan status Premium ke Netlify
+melalui `SUARAKU_AUTH_URL`.
 
-Backend FastAPI/RVC harus berjalan terpisah di server Linux yang mendukung Docker,
-WebSocket, dan penyimpanan persisten. Netlify/Vercel hanya menayangkan frontend dan tidak
-menjalankan backend RVC ini. Dari root repo, buat image backend dengan:
+### 1. Netlify
+
+`netlify.toml` sudah mengatur build `npm run build`, publish `dist`, dan Node.js 22.
+Function di `netlify/functions/` ikut ter-deploy otomatis. Di **Site configuration >
+Environment variables** isi:
+
+    MIDTRANS_SERVER_KEY=SB-Mid-server-...     (tandai "Contains secret values")
+    VITE_RVC_URL=https://URL-SERVER-RVC        (tanpa / di akhir)
+
+Jangan isi `VITE_API_URL` agar akun dan pembayaran memakai `/api` milik Netlify.
+`SUARAKU_FRONTEND_URL` opsional; bila kosong dipakai alamat situs Netlify. Setelah mengubah
+variabel, jalankan **Deploys > Trigger deploy > Clear cache and deploy site**.
+Cek `https://URL-NETLIFY/api/health`, yang harus merespons `"status":"ok"`.
+
+Di dashboard Midtrans Sandbox atur:
+
+- **Payment Notification URL**: `https://URL-NETLIFY/api/payments/midtrans/notification`
+- **Finish Redirect URL**: `https://URL-NETLIFY/#/langganan`
+
+Akun dan transaksi tersimpan di Netlify Blobs (store `suaraku`). Akun dari `Server/suaraku.db`
+lama tidak dipindahkan otomatis, jadi pengguna perlu mendaftar ulang.
+
+### 2. Server RVC
+
+Isi `Server/.env` (lihat `Server/.env.example`):
+
+    SUARAKU_AUTH_URL=https://URL-NETLIFY/api
+    SUARAKU_ALLOWED_ORIGINS=https://URL-NETLIFY
+
+**Di laptop (Windows):** jalankan `Serverun.bat` (otomatis membaca `Server\.env`), lalu buka
+ke internet dengan Cloudflare Tunnel:
+
+    winget install Cloudflare.cloudflared
+    cloudflared tunnel --url http://localhost:8000
+
+Masukkan alamat `https://....trycloudflare.com` yang muncul ke `VITE_RVC_URL` di Netlify lalu
+deploy ulang. Alamat ini berubah setiap kali tunnel dijalankan ulang; gunakan named tunnel
+dengan domain sendiri agar alamatnya tetap. RVC hanya tersedia selama laptop dan tunnel menyala.
+
+**Di server Linux (Docker):**
 
     docker build -f Server/Dockerfile -t suaraku-api .
+    docker run -d --name suaraku-api --restart unless-stopped -p 127.0.0.1:8000:8000       --env-file Server/.env       -v /path/di/server/model-data:/model-data:ro       suaraku-api
 
-Jalankan container dengan volume persisten untuk database `/data` dan mount folder model
-yang berisi `folder_info.json` serta `Models/` ke `/model-data`. Atur variabel backend
-berdasarkan `Server/.env.example`: `MIDTRANS_SERVER_KEY` (Sandbox), `SUARAKU_FRONTEND_URL`,
-`SUARAKU_ALLOWED_ORIGINS`, `SUARAKU_DB`, dan `SUARAKU_MODEL_ROOT`. Simpan Server Key hanya
-di pengaturan environment/secret milik host, jangan di Git atau variabel `VITE_*`.
+Pasang reverse proxy HTTPS yang meneruskan WebSocket `/live`. URL `https://URL-SERVER-RVC/health`
+harus merespons sebelum fitur RVC dipakai.
 
-Contoh pada server Linux: salin file contoh menjadi `Server/.env`, isi variabelnya di
-server, lalu jalankan container berikut. Ganti path model dengan direktori berisi
-metadata dan model yang telah mendapat izin:
+### Development lokal
 
-    docker run -d --name suaraku-api --restart unless-stopped -p 127.0.0.1:8000:8000 \
-      --env-file Server/.env \
-      -v suaraku-data:/data \
-      -v /path/di/server/model-data:/model-data:ro \
-      suaraku-api
-
-Pasang reverse proxy HTTPS di depan backend; pastikan proxy tersebut meneruskan WebSocket
-untuk `/live`. Server harus dapat diakses publik agar Netlify dan notifikasi Midtrans dapat
-menghubunginya.
-
-Di dashboard Midtrans Sandbox, atur **Payment Notification URL** ke
-`https://URL-BACKEND/payments/midtrans/notification`. Premium baru diaktifkan setelah
-backend memverifikasi signature dan status transaksi ke Midtrans. Atur juga **Finish
-Redirect URL** ke `https://URL-FRONTEND/#/langganan` agar aplikasi dapat memeriksa status
-setelah pengguna kembali dari pembayaran. URL `https://URL-BACKEND/health` harus merespons
-sebelum frontend dipakai.
+`npm run dev` memproksikan `/api` ke server Python di port 8000, yang masih memiliki endpoint
+akun dan pembayaran berbasis SQLite. Untuk development, kosongkan `SUARAKU_AUTH_URL` di
+`Server/.env` agar login lokal dan pengecekan Premium memakai database yang sama.
 
 File bobot model dan database sengaja tidak disertakan di Git. Salin hanya model yang
 memang kamu miliki atau sudah mendapat izin, beserta metadata izinnya, ke penyimpanan
-server. Konversi RVC penuh memerlukan resource besar; CPU dapat berjalan lebih lambat,
-sedangkan Live RVC sebaiknya memakai server dengan GPU yang kompatibel. Transaksi
-Midtrans tetap di Sandbox dan tidak menarik pembayaran nyata.
+server. Transaksi Midtrans tetap di Sandbox dan tidak menarik pembayaran nyata.

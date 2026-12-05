@@ -22,9 +22,9 @@ export const plans = [
 ]
 
 const KEY = 'suaraku-state'
-const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV
-  ? '/api'
-  : `${window.location.protocol}//${window.location.hostname || 'localhost'}:8000`)
+// Akun dan pembayaran: saat development diproksikan Vite ke server Python,
+// saat production ditangani Netlify Function di /api (netlify/functions/api.mjs).
+const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 const RECORDING_DB = 'suaraku-recordings'
 const RECORDING_STORE = 'recordings'
 let saved = {}

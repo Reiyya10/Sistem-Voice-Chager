@@ -138,7 +138,53 @@ def current_user(authorization=None):
     return dict(row)
 
 
+AUTH_URL = os.environ.get("SUARAKU_AUTH_URL", "").strip().rstrip("/")
+AUTH_CACHE_SECONDS = 60
+_remote_auth_cache = {}
+_remote_auth_lock = threading.Lock()
+
+
+def remote_account(authorization):
+    """Tanyakan akun ke backend akun eksternal (Netlify Function) lalu cache sebentar."""
+    token = bearer_token(authorization)
+    if not token:
+        raise HTTPException(401, "Silakan masuk untuk melanjutkan.")
+    key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).timestamp()
+    with _remote_auth_lock:
+        cached = _remote_auth_cache.get(key)
+        if cached and cached[0] > now:
+            return cached[1]
+    request = Request(
+        AUTH_URL + "/auth/account",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            account = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        if exc.code == 401:
+            raise HTTPException(401, "Sesi tidak valid atau sudah berakhir.") from exc
+        logger.warning("Auth server returned HTTP %s", exc.code)
+        raise HTTPException(502, "Server akun tidak dapat memverifikasi login.") from exc
+    except (URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.exception("Could not reach auth server %s", AUTH_URL)
+        raise HTTPException(502, "Tidak dapat menghubungi server akun.") from exc
+    if not isinstance(account, dict):
+        raise HTTPException(502, "Respons server akun tidak valid.")
+    with _remote_auth_lock:
+        if len(_remote_auth_cache) > 1000:
+            _remote_auth_cache.clear()
+        _remote_auth_cache[key] = (now + AUTH_CACHE_SECONDS, account)
+    return account
+
+
 def require_premium(authorization=None):
+    if AUTH_URL:
+        account = remote_account(authorization)
+        if not account.get("premium"):
+            raise HTTPException(403, "Model RVC hanya tersedia untuk pengguna Premium.")
+        return account
     user = current_user(authorization)
     premium_until = user.get("premium_until")
     if not premium_until:
@@ -686,7 +732,7 @@ async def convert(
     rvc_quality: int = Form(1, ge=0, le=1),
     audio: UploadFile = File(...),
 ):
-    require_premium(authorization)
+    await asyncio.to_thread(require_premium, authorization)
     if device not in {"auto", "cpu", "gpu"}:
         raise HTTPException(400, "Pilihan perangkat harus auto, cpu, atau gpu.")
     raw = await audio.read()
@@ -836,7 +882,7 @@ async def live_convert(websocket: WebSocket):
             await websocket.close(code=1008)
             return
         try:
-            require_premium(f"Bearer {settings.get('access_token', '')}")
+            await asyncio.to_thread(require_premium, f"Bearer {settings.get('access_token', '')}")
         except HTTPException as exc:
             await websocket.send_json({"type": "error", "message": exc.detail})
             await websocket.close(code=1008)
