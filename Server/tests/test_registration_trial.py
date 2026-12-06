@@ -22,6 +22,12 @@ def tearDownModule():
 
 
 class RegistrationTrialTests(unittest.TestCase):
+    def test_midtrans_rejects_non_sandbox_server_key(self):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "Mid-server-live-test-key"}):
+            with self.assertRaises(main.HTTPException) as error:
+                main.midtrans_server_key()
+        self.assertEqual(error.exception.status_code, 503)
+
     def test_new_account_receives_90_day_premium_trial(self):
         client = TestClient(main.app)
         response = client.post(
@@ -66,7 +72,7 @@ class RegistrationTrialTests(unittest.TestCase):
         self.assertEqual(user_response.status_code, 200)
         token = user_response.json()["token"]
         with patch.dict(os.environ, {
-            "MIDTRANS_SERVER_KEY": "sandbox-test-key",
+            "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
             "SUARAKU_FRONTEND_URL": "https://suaraku.example",
         }):
             with patch.object(main, "midtrans_request", return_value={
@@ -79,6 +85,57 @@ class RegistrationTrialTests(unittest.TestCase):
                 )
         self.assertEqual(payment_response.status_code, 201)
         return client, token, user_response.json()["user"], payment_response.json()["order_id"]
+
+    def test_midtrans_checkout_enables_selected_sandbox_payment_method(self):
+        for payment_method in ("qris", "gopay", "bank_transfer"):
+            with self.subTest(payment_method=payment_method):
+                client = TestClient(main.app)
+                user_response = client.post(
+                    "/auth/register",
+                    data={
+                        "name": "Sandbox User",
+                        "email": f"{payment_method}@example.test",
+                        "password": "secure-password",
+                    },
+                )
+                token = user_response.json()["token"]
+                with patch.dict(os.environ, {
+                    "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
+                    "SUARAKU_FRONTEND_URL": "https://suaraku.example",
+                }):
+                    with patch.object(main, "midtrans_request", return_value={
+                        "redirect_url": "https://app.sandbox.midtrans.com/snap/v2/vtweb/test-token",
+                    }) as request:
+                        response = client.post(
+                            "/payments/midtrans/create",
+                            data={"months": "1", "payment_method": payment_method},
+                            headers={"Authorization": f"Bearer {token}"},
+                        )
+
+                self.assertEqual(response.status_code, 201)
+                payload = request.call_args.args[2]
+                self.assertEqual(payload["enabled_payments"], [payment_method])
+                self.assertIn(
+                    f"order_id={response.json()['order_id']}",
+                    payload["callbacks"]["finish"],
+                )
+
+    def test_midtrans_checkout_rejects_unsupported_payment_method(self):
+        client = TestClient(main.app)
+        user_response = client.post(
+            "/auth/register",
+            data={
+                "name": "Sandbox User",
+                "email": "unsupported-method@example.test",
+                "password": "secure-password",
+            },
+        )
+        response = client.post(
+            "/payments/midtrans/create",
+            data={"months": "1", "payment_method": "credit_card"},
+            headers={"Authorization": f"Bearer {user_response.json()['token']}"},
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_midtrans_payment_stays_pending_until_verified_and_is_idempotent(self):
         client, token, user, order_id = self.create_user_and_payment(
@@ -102,7 +159,7 @@ class RegistrationTrialTests(unittest.TestCase):
             "gross_amount": "49000.00",
         }
         payload["signature_key"] = hashlib.sha512(
-            f"{order_id}20049000.00sandbox-test-key".encode("utf-8")
+            f"{order_id}20049000.00SB-Mid-server-sandbox-test-key".encode("utf-8")
         ).hexdigest()
         verified_status = {
             "order_id": order_id,
@@ -112,7 +169,7 @@ class RegistrationTrialTests(unittest.TestCase):
             "fraud_status": "accept",
         }
 
-        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "sandbox-test-key"}):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key"}):
             with patch.object(main, "midtrans_request", return_value=verified_status) as request:
                 notification = client.post(
                     "/payments/midtrans/notification",
@@ -143,7 +200,7 @@ class RegistrationTrialTests(unittest.TestCase):
         client, _, _, order_id = self.create_user_and_payment(
             "bad-signature@example.test"
         )
-        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "sandbox-test-key"}):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key"}):
             with patch.object(main, "midtrans_request") as request:
                 response = client.post(
                     "/payments/midtrans/notification",
@@ -167,10 +224,10 @@ class RegistrationTrialTests(unittest.TestCase):
             "gross_amount": "49000.00",
         }
         payload["signature_key"] = hashlib.sha512(
-            f"{order_id}20049000.00sandbox-test-key".encode("utf-8")
+            f"{order_id}20049000.00SB-Mid-server-sandbox-test-key".encode("utf-8")
         ).hexdigest()
 
-        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "sandbox-test-key"}):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key"}):
             with patch.object(main, "midtrans_request", return_value={
                 "order_id": order_id,
                 "currency": "IDR",

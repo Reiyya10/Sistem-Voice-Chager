@@ -105,6 +105,7 @@ async function toggle() {
           <label class="block text-sm">
             <span class="mb-1 flex justify-between"><span>INDEX RATE</span><b>{{ rvcIndex }}%</b></span>
             <input v-model.number="rvcIndex" type="range" min="0" max="100" class="w-full accent-violet-500" :disabled="live || stopping" />
+            <span class="mt-1 block text-xs text-slate-400">Nilai lebih tinggi lebih mengikuti timbre karakter/model. Turunkan sedikit jika hasil terdengar kasar atau berartefak.</span>
           </label>
           <label class="block text-sm">
             <span class="mb-1 flex justify-between"><span>RMS MIX</span><b>{{ rvcRms }}%</b></span>

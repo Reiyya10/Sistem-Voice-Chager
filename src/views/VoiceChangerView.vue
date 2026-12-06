@@ -56,7 +56,7 @@ async function convert() {
   try {
     let out
     if (useRvc.value) {
-      if (!rvcOnline.value) throw new Error('Server RVC belum aktif. Jalankan Server\\run.bat lalu coba lagi.')
+      if (!rvcOnline.value) throw new Error('Server RVC belum online. Jalankan Server\\start-public.bat di komputer server lalu muat ulang halaman.')
       out = await rvcConvert(source.value, store.rvcModelId, {
         pitch: rvcFx.tune,
         inputGainDb: rvcFx.inputGain,
@@ -123,7 +123,7 @@ async function convert() {
               <summary class="cursor-pointer font-semibold">Extra RVC</summary>
               <div class="mt-4 space-y-5">
                 <EffectSlider v-model="rvcFx.indexInfluence" label="INDEX RATE" unit="%" />
-                <p class="-mt-4 text-xs text-slate-400">Pengaruh index terhadap karakter timbre; 0% menonaktifkan index.</p>
+                <p class="-mt-4 text-xs text-slate-400">Nilai lebih tinggi lebih mengikuti timbre karakter/model. Turunkan sedikit jika hasil terdengar kasar atau berartefak.</p>
                 <EffectSlider v-model="rvcFx.rmsMix" label="RMS mix" unit="%" />
                 <p class="-mt-4 text-xs text-slate-400">0% memakai level hasil RVC, 100% mengikuti level volume input.</p>
                 <EffectSlider v-model="rvcFx.consonantProtection" label="PROTECT" :max-value="50" unit="%" />

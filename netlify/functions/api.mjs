@@ -127,6 +127,9 @@ async function logout(req) {
 function midtransServerKey() {
   const key = env('MIDTRANS_SERVER_KEY')
   if (!key) throw new HttpError(503, 'Midtrans Sandbox belum dikonfigurasi di server.')
+  if (!key.startsWith('SB-Mid-server-')) {
+    throw new HttpError(503, 'MIDTRANS_SERVER_KEY harus menggunakan Server Key Sandbox.')
+  }
   return key
 }
 
@@ -235,8 +238,12 @@ function frontendUrl(req) {
 async function createPayment(req) {
   const form = await readForm(req)
   const months = Number(field(form, 'months'))
+  const paymentMethod = field(form, 'payment_method')
   const plan = PLANS[months]
   if (!plan) throw new HttpError(400, 'Pilih paket 1 bulan atau 1 tahun.')
+  if (paymentMethod && !['qris', 'gopay', 'bank_transfer'].includes(paymentMethod)) {
+    throw new HttpError(400, 'Pilih metode pembayaran QRIS, GoPay, atau Virtual Account.')
+  }
   const user = await currentUser(req)
   midtransServerKey()
 
@@ -254,18 +261,83 @@ async function createPayment(req) {
   await db().setJSON(paymentKey(orderId), payment)
 
   try {
-    const result = await midtransRequest('POST', '/snap/v1/transactions', {
+    const payload = {
       transaction_details: { order_id: orderId, gross_amount: plan.amount },
       item_details: [{ id: `premium-${months}`, price: plan.amount, quantity: 1, name: `SuaraKu Premium ${months} bulan` }],
       customer_details: { first_name: user.name, email: user.email },
-      callbacks: { finish: `${frontendUrl(req)}/#/langganan` },
-    })
+      callbacks: { finish: `${frontendUrl(req)}/#/langganan?order_id=${encodeURIComponent(orderId)}` },
+    }
+    if (paymentMethod) payload.enabled_payments = [paymentMethod]
+    const result = await midtransRequest('POST', '/snap/v1/transactions', payload)
     let checkout
     try { checkout = new URL(result.redirect_url) } catch { checkout = null }
     if (!checkout || checkout.protocol !== 'https:' || checkout.host !== 'app.sandbox.midtrans.com') {
       throw new HttpError(502, 'URL pembayaran Midtrans Sandbox tidak valid.')
     }
     return json(201, { order_id: orderId, redirect_url: checkout.toString() })
+  } catch (error) {
+    await db().setJSON(paymentKey(orderId), { ...payment, status: 'failed' })
+    throw error
+  }
+}
+
+// QRIS / GoPay langsung di aplikasi (Midtrans Core API Sandbox):
+// server membuat transaksi, frontend menampilkan gambar QR dan tautan GoPay.
+async function chargePayment(req) {
+  const form = await readForm(req)
+  const months = Number(field(form, 'months'))
+  const paymentType = field(form, 'payment_type')
+  const plan = PLANS[months]
+  if (!plan) throw new HttpError(400, 'Pilih paket 1 bulan atau 1 tahun.')
+  if (!['qris', 'gopay'].includes(paymentType)) throw new HttpError(400, 'Metode harus QRIS atau GoPay.')
+  const user = await currentUser(req)
+  midtransServerKey()
+
+  const orderId = `suara-${randomUUID().replaceAll('-', '')}`
+  const payment = {
+    order_id: orderId,
+    email: user.email,
+    months,
+    plan: `${months}_month`,
+    amount: plan.amount,
+    status: 'pending',
+    provider: 'midtrans',
+    payment_type: paymentType,
+    created_at: new Date().toISOString(),
+  }
+  await db().setJSON(paymentKey(orderId), payment)
+
+  try {
+    const payload = {
+      payment_type: paymentType,
+      transaction_details: { order_id: orderId, gross_amount: plan.amount },
+      item_details: [{ id: `premium-${months}`, price: plan.amount, quantity: 1, name: `SuaraKu Premium ${months} bulan` }],
+      customer_details: { first_name: user.name, email: user.email },
+      custom_expiry: { expiry_duration: 15, unit: 'minute' },
+    }
+    if (paymentType === 'qris') payload.qris = { acquirer: 'gopay' }
+    else payload.gopay = { enable_callback: true, callback_url: `${frontendUrl(req)}/#/langganan?order_id=${encodeURIComponent(orderId)}` }
+
+    const result = await midtransRequest('POST', '/v2/charge', payload)
+    if (String(result.status_code) !== '201') {
+      console.warn('Midtrans charge rejected', result.status_code, result.status_message)
+      throw new HttpError(502, `Midtrans menolak transaksi: ${result.status_message || 'tidak diketahui'}.`)
+    }
+    const actions = Array.isArray(result.actions) ? result.actions : []
+    const action = (name) => {
+      const url = actions.find((a) => a?.name === name)?.url
+      try { return url && new URL(url).protocol === 'https:' ? url : '' } catch { return '' }
+    }
+    const qrUrl = action('generate-qr-code') || action('generate-qr-code-v2')
+    if (!qrUrl) throw new HttpError(502, 'Midtrans tidak mengirim kode QR.')
+    return json(201, {
+      order_id: orderId,
+      payment_type: paymentType,
+      amount: plan.amount,
+      qr_url: qrUrl,
+      deeplink_url: action('deeplink-redirect'),
+      expiry_time: result.expiry_time || null,
+    })
   } catch (error) {
     await db().setJSON(paymentKey(orderId), { ...payment, status: 'failed' })
     throw error
@@ -291,6 +363,33 @@ async function midtransNotification(req) {
   return json(200, { status: result.status })
 }
 
+// ---------- Alamat server RVC ----------
+// Alamat Cloudflare Tunnel berubah setiap kali dijalankan, jadi disimpan di Blobs
+// dan bisa diperbarui tanpa build ulang. Hanya pemegang RVC_REGISTER_SECRET yang boleh mengubah.
+
+const RVC_URL_KEY = 'config/rvc-url'
+
+async function getRvcUrl() {
+  const saved = await db().get(RVC_URL_KEY, { type: 'json' })
+  const url = saved?.url || env('RVC_URL') || env('VITE_RVC_URL')
+  return json(200, { url: url ? url.replace(/\/+$/, '') : null, updated_at: saved?.updated_at || null })
+}
+
+async function setRvcUrl(req) {
+  const secret = env('RVC_REGISTER_SECRET')
+  if (!secret || secret.length < 16) throw new HttpError(503, 'RVC_REGISTER_SECRET belum diatur di Netlify (minimal 16 karakter).')
+  const given = Buffer.from(bearerToken(req))
+  const wanted = Buffer.from(secret)
+  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) throw new HttpError(403, 'Kunci pendaftaran server RVC salah.')
+  const body = await req.json().catch(() => null)
+  let url
+  try { url = new URL(String(body?.url || '')) } catch { url = null }
+  if (!url || url.protocol !== 'https:' || url.search || url.hash) throw new HttpError(400, 'URL server RVC harus HTTPS tanpa query.')
+  const clean = url.toString().replace(/\/+$/, '')
+  await db().setJSON(RVC_URL_KEY, { url: clean, updated_at: new Date().toISOString() })
+  return json(200, { url: clean })
+}
+
 // ---------- Router ----------
 
 const routes = {
@@ -299,7 +398,10 @@ const routes = {
   'POST /auth/login': login,
   'GET /auth/account': async (req) => json(200, accountPayload(await currentUser(req))),
   'POST /auth/logout': logout,
+  'GET /rvc/url': getRvcUrl,
+  'POST /rvc/url': setRvcUrl,
   'POST /payments/midtrans/create': createPayment,
+  'POST /payments/midtrans/charge': chargePayment,
   'GET /payments/midtrans/status': paymentStatus,
   'POST /payments/midtrans/notification': midtransNotification,
 }

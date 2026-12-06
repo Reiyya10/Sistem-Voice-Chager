@@ -44,59 +44,60 @@ RVC tidak bisa dijalankan di Netlify karena membutuhkan Python, PyTorch, GPU, mo
 dan WebSocket. Server RVC tidak menyimpan akun; ia menanyakan status Premium ke Netlify
 melalui `SUARAKU_AUTH_URL`.
 
-### 1. Netlify
+### 1. Netlify (tampilan, akun, pembayaran)
 
-`netlify.toml` sudah mengatur build `npm run build`, publish `dist`, dan Node.js 22.
-Function di `netlify/functions/` ikut ter-deploy otomatis. Di **Site configuration >
-Environment variables** isi:
+Situs di-build otomatis dari GitHub (`netlify.toml`: `npm run build`, publish `dist`, Node 22,
+function di `netlify/functions/`). Di **Site configuration > Environment variables** isi:
 
-    MIDTRANS_SERVER_KEY=SB-Mid-server-...     (tandai "Contains secret values")
-    VITE_RVC_URL=https://URL-SERVER-RVC        (tanpa / di akhir)
+| Variabel | Isi |
+|---|---|
+| `MIDTRANS_SERVER_KEY` | `SB-Mid-server-...` dari dashboard Midtrans **Sandbox** (Settings > Access Keys). Tandai *secret*. |
+| `RVC_REGISTER_SECRET` | Kunci acak ≥16 karakter, **sama** dengan di `Server/.env`. Tandai *secret*. |
 
-Jangan isi `VITE_API_URL` agar akun dan pembayaran memakai `/api` milik Netlify.
-`SUARAKU_FRONTEND_URL` opsional; bila kosong dipakai alamat situs Netlify. Setelah mengubah
-variabel, jalankan **Deploys > Trigger deploy > Clear cache and deploy site**.
-Cek `https://URL-NETLIFY/api/health`, yang harus merespons `"status":"ok"`.
+Jangan isi `VITE_API_URL` maupun `VITE_RVC_URL`. Setelah mengubah variabel:
+**Deploys > Trigger deploy > Clear cache and deploy site**. Cek `https://URL-NETLIFY/api/health`.
 
-Di dashboard Midtrans Sandbox atur:
+Dashboard Midtrans Sandbox (Settings > Configuration):
 
 - **Payment Notification URL**: `https://URL-NETLIFY/api/payments/midtrans/notification`
 - **Finish Redirect URL**: `https://URL-NETLIFY/#/langganan`
+- Aktifkan **QRIS**, **GoPay**, dan **Bank Transfer** di Settings > Payment Methods (Sandbox).
 
-Akun dan transaksi tersimpan di Netlify Blobs (store `suaraku`). Akun dari `Server/suaraku.db`
-lama tidak dipindahkan otomatis, jadi pengguna perlu mendaftar ulang.
+**QRIS dan GoPay** dibuat lewat Midtrans Core API; kode QR tampil langsung di aplikasi dan
+status dicek otomatis tiap 3 detik. Untuk menguji di Sandbox: klik **Salin URL QR**, buka
+[simulator Midtrans](https://simulator.sandbox.midtrans.com/v2/qris/index), tempel URL, klik *Pay*.
+Premium langsung aktif. **Virtual Account** memakai halaman Snap Midtrans. Tidak ada uang sungguhan.
 
-### 2. Server RVC
+### 2. Server RVC (laptop Windows + Cloudflare Tunnel)
 
-Isi `Server/.env` (lihat `Server/.env.example`):
+RVC butuh Python, PyTorch, GPU dan model ±4 GB, jadi tidak bisa berjalan di Netlify. Server
+dijalankan di laptop lalu dibuka ke internet; web Netlify otomatis memakai alamatnya.
 
-    SUARAKU_AUTH_URL=https://URL-NETLIFY/api
-    SUARAKU_ALLOWED_ORIGINS=https://URL-NETLIFY
+1. Sekali saja: `Server\setup.bat` dan `winget install Cloudflare.cloudflared`.
+2. Salin `Server/.env.example` ke `Server/.env`, isi `RVC_REGISTER_SECRET` (sama dengan Netlify).
+3. Setiap kali ingin RVC online: jalankan **`Server\start-public.bat`**. Skrip menyalakan
+   `run.bat`, membuka Cloudflare Tunnel, lalu mendaftarkan URL `https://....trycloudflare.com`
+   ke Netlify (`/api/rvc/url`). Tidak perlu deploy ulang walau URL tunnel berubah.
+4. Biarkan kedua jendela terbuka. RVC hanya tersedia selama laptop dan tunnel menyala.
 
-**Di laptop (Windows):** jalankan `Serverun.bat` (otomatis membaca `Server\.env`), lalu buka
-ke internet dengan Cloudflare Tunnel:
+Server RVC tidak menyimpan akun: login dan status Premium diperiksa ke Netlify melalui
+`SUARAKU_AUTH_URL`. Catatan: quick tunnel Cloudflare memutus request HTTP yang lebih dari
+100 detik, jadi untuk konversi file panjang gunakan audio yang lebih pendek atau GPU.
 
-    winget install Cloudflare.cloudflared
-    cloudflared tunnel --url http://localhost:8000
-
-Masukkan alamat `https://....trycloudflare.com` yang muncul ke `VITE_RVC_URL` di Netlify lalu
-deploy ulang. Alamat ini berubah setiap kali tunnel dijalankan ulang; gunakan named tunnel
-dengan domain sendiri agar alamatnya tetap. RVC hanya tersedia selama laptop dan tunnel menyala.
-
-**Di server Linux (Docker):**
+**Alternatif server Linux (Docker):**
 
     docker build -f Server/Dockerfile -t suaraku-api .
-    docker run -d --name suaraku-api --restart unless-stopped -p 127.0.0.1:8000:8000       --env-file Server/.env       -v /path/di/server/model-data:/model-data:ro       suaraku-api
+    docker run -d --name suaraku-api --restart unless-stopped -p 127.0.0.1:8000:8000       --env-file Server/.env -v /path/model-data:/model-data:ro suaraku-api
 
-Pasang reverse proxy HTTPS yang meneruskan WebSocket `/live`. URL `https://URL-SERVER-RVC/health`
-harus merespons sebelum fitur RVC dipakai.
+Pasang reverse proxy HTTPS (meneruskan WebSocket `/live`), lalu daftarkan alamatnya sekali:
+
+    curl -X POST https://URL-NETLIFY/api/rvc/url -H "Authorization: Bearer RVC_REGISTER_SECRET"       -H "Content-Type: application/json" -d "{\"url\":\"https://URL-SERVER-RVC\"}"
 
 ### Development lokal
 
-`npm run dev` memproksikan `/api` ke server Python di port 8000, yang masih memiliki endpoint
-akun dan pembayaran berbasis SQLite. Untuk development, kosongkan `SUARAKU_AUTH_URL` di
-`Server/.env` agar login lokal dan pengecekan Premium memakai database yang sama.
+`npm run dev` memproksikan `/api` (akun & pembayaran) ke situs Netlify yang sudah ter-deploy
+(ubah dengan `DEV_ACCOUNT_API` di `.env`) dan `/rvc` ke server Python di port 8000. Jadi akun
+yang sama berlaku di dev, situs live, dan server RVC. Jalankan `Serverun.bat` untuk RVC lokal.
 
 File bobot model dan database sengaja tidak disertakan di Git. Salin hanya model yang
-memang kamu miliki atau sudah mendapat izin, beserta metadata izinnya, ke penyimpanan
-server. Transaksi Midtrans tetap di Sandbox dan tidak menarik pembayaran nyata.
+memang kamu miliki atau sudah mendapat izin, beserta metadata izinnya.

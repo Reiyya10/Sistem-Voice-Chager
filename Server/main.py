@@ -501,6 +501,8 @@ def midtrans_server_key():
     key = os.environ.get("MIDTRANS_SERVER_KEY", "").strip()
     if not key:
         raise HTTPException(503, "Midtrans Sandbox belum dikonfigurasi di server.")
+    if not key.startswith("SB-Mid-server-"):
+        raise HTTPException(503, "MIDTRANS_SERVER_KEY harus menggunakan Server Key Sandbox.")
     return key
 
 
@@ -637,9 +639,15 @@ def refresh_midtrans_payment(order_id, user_id=None):
 
 
 @app.post("/payments/midtrans/create", status_code=201)
-def create_midtrans_payment(months: int = Form(...), authorization: str = Header(default="")):
+def create_midtrans_payment(
+    months: int = Form(...),
+    payment_method: str = Form(default=""),
+    authorization: str = Header(default=""),
+):
     if months not in {1, 12}:
         raise HTTPException(400, "Pilih paket 1 bulan atau 1 tahun.")
+    if payment_method and payment_method not in {"qris", "gopay", "bank_transfer"}:
+        raise HTTPException(400, "Pilih metode pembayaran QRIS, GoPay, atau Virtual Account.")
     user = current_user(authorization)
     midtrans_server_key()
     amount = 49000 if months == 1 else 499000
@@ -663,7 +671,7 @@ def create_midtrans_payment(months: int = Form(...), authorization: str = Header
         )
 
     try:
-        result = midtrans_request("POST", "/snap/v1/transactions", {
+        payload = {
             "transaction_details": {
                 "order_id": order_id,
                 "gross_amount": amount,
@@ -679,9 +687,12 @@ def create_midtrans_payment(months: int = Form(...), authorization: str = Header
                 "email": user["email"],
             },
             "callbacks": {
-                "finish": f"{frontend_url}/#/langganan",
+                "finish": f"{frontend_url}/#/langganan?order_id={quote(order_id, safe='')}",
             },
-        })
+        }
+        if payment_method:
+            payload["enabled_payments"] = [payment_method]
+        result = midtrans_request("POST", "/snap/v1/transactions", payload)
         checkout_url = result.get("redirect_url", "")
         checkout_parts = urlsplit(checkout_url)
         if checkout_parts.scheme != "https" or checkout_parts.netloc != "app.sandbox.midtrans.com":

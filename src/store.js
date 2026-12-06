@@ -179,7 +179,11 @@ export async function apiAccount() {
   if (!store.accessToken) return
   try {
     const response = await fetch(API + '/auth/account', { headers: { Authorization: `Bearer ${store.accessToken}` } })
-    if (response.status === 401) { await apiLogout(false); return }
+    if (response.status === 401) {
+      await apiLogout()
+      toast('Sesi sudah berakhir. Silakan masuk kembali.')
+      return
+    }
     if (!response.ok) return
     applyUser(await response.json())
   } catch { /* akun tetap memakai data lokal tersimpan */ }
@@ -199,15 +203,35 @@ export async function apiLogout(clear = true) {
   }
 }
 
-export async function apiPurchasePremium(months) {
+export async function apiPurchasePremium(months, paymentMethod) {
   const body = new FormData()
   body.append('months', String(months))
+  body.append('payment_method', paymentMethod)
   const response = await fetch(API + '/payments/midtrans/create', {
     method: 'POST',
     headers: { Authorization: `Bearer ${store.accessToken}` },
     body,
   })
   const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.detail || 'Pembayaran gagal dibuat.')
+  return data
+}
+
+// QRIS / GoPay: transaksi Core API, QR ditampilkan langsung di aplikasi.
+export async function apiChargePremium(months, paymentType) {
+  const body = new FormData()
+  body.append('months', String(months))
+  body.append('payment_type', paymentType)
+  let response
+  try {
+    response = await fetch(API + '/payments/midtrans/charge', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${store.accessToken}` },
+      body,
+    })
+  } catch { throw new Error('Tidak dapat menghubungi server pembayaran.') }
+  const data = await response.json().catch(() => ({}))
+  if (response.status === 401) { await apiLogout(); throw new Error('Sesi berakhir. Silakan masuk kembali.') }
   if (!response.ok) throw new Error(data.detail || 'Pembayaran gagal dibuat.')
   return data
 }

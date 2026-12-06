@@ -71,7 +71,8 @@ frontend, dan `SUARAKU_ALLOWED_ORIGINS` dengan origin frontend. Contoh origin Ne
 `https://nama-aplikasi.netlify.app`, tanpa path atau trailing slash. Atur Payment
 Notification URL di dashboard Midtrans Sandbox ke
 `https://URL-BACKEND/payments/midtrans/notification` dan Finish Redirect URL ke
-`https://URL-FRONTEND/#/langganan`.
+`https://URL-FRONTEND/#/langganan`. Aktifkan kanal **QRIS**, **GoPay**, dan
+**Bank Transfer/Virtual Account** di pengaturan payment channel akun Sandbox.
 
 Frontend Netlify atau Vercel juga memerlukan `VITE_API_URL` dan `VITE_RVC_URL` yang
 menunjuk ke URL backend HTTPS. Di Netlify, set kedua nilai tersebut di environment

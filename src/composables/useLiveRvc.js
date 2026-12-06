@@ -102,9 +102,10 @@ export function useLiveRvc() {
     }
   }
 
-  function connect(modelId, settings) {
+  async function connect(modelId, settings) {
+    const liveUrl = await rvcLiveUrl()
     return new Promise((resolve, reject) => {
-      socket = new WebSocket(rvcLiveUrl())
+      socket = new WebSocket(liveUrl)
       socket.binaryType = 'arraybuffer'
       let ready = false
       socket.onopen = () => {
