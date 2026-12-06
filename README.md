@@ -52,6 +52,7 @@ function di `netlify/functions/`). Di **Site configuration > Environment variabl
 | Variabel | Isi |
 |---|---|
 | `MIDTRANS_SERVER_KEY` | `SB-Mid-server-...` dari dashboard Midtrans **Sandbox** (Settings > Access Keys). Tandai *secret*. |
+| `MIDTRANS_SIGNATURE_SECRET_KEY` | Signature Secret Key di tab **Payment** pada Access Keys; digunakan untuk memvalidasi notifikasi. Tandai *secret*. |
 | `RVC_REGISTER_SECRET` | Kunci acak ≥16 karakter, **sama** dengan di `Server/.env`. Tandai *secret*. |
 
 Jangan isi `VITE_API_URL` maupun `VITE_RVC_URL`. Setelah mengubah variabel:

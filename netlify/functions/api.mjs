@@ -133,6 +133,12 @@ function midtransServerKey() {
   return key
 }
 
+function midtransSignatureSecretKey() {
+  const key = env('MIDTRANS_SIGNATURE_SECRET_KEY')
+  if (!key) throw new HttpError(503, 'MIDTRANS_SIGNATURE_SECRET_KEY belum dikonfigurasi di server.')
+  return key
+}
+
 async function midtransRequest(method, path, payload) {
   const auth = Buffer.from(`${midtransServerKey()}:`).toString('base64')
   const base = path.startsWith('/snap/') ? 'https://app.sandbox.midtrans.com' : 'https://api.sandbox.midtrans.com'
@@ -353,7 +359,7 @@ async function paymentStatus(req) {
 
 async function midtransNotification(req) {
   const payload = await req.json().catch(() => null)
-  if (!payload || typeof payload !== 'object' || !validMidtransSignature(payload, midtransServerKey())) {
+  if (!payload || typeof payload !== 'object' || !validMidtransSignature(payload, midtransSignatureSecretKey())) {
     throw new HttpError(403, 'Notifikasi pembayaran Midtrans tidak valid.')
   }
   if (typeof payload.order_id !== 'string' || !payload.order_id) {
