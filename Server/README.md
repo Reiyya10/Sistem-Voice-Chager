@@ -109,9 +109,11 @@ Server menyimpan akun, session, paket, dan masa aktif Premium di `Server/suaraku
 Setiap akun baru memperoleh trial Premium selama 90 hari; trial dicatat di tabel
 `payments` dengan status `trial`. Akses RVC otomatis berakhir saat masa trial habis.
 Endpoint RVC `/convert` dan `/live` hanya menerima pengguna dengan Premium aktif.
-Pembayaran dibuat melalui Midtrans Snap Sandbox. Endpoint webhook memverifikasi signature,
-memeriksa status transaksi ke API Midtrans, dan hanya memperpanjang Premium untuk transaksi
-berhasil. Sandbox tidak menarik pembayaran nyata; pembayaran produksi membutuhkan
+Pembayaran dibuat melalui Midtrans Snap Sandbox. QRIS dan GoPay memakai Midtrans Core API; Virtual Account memakai halaman Snap Midtrans.
+QRIS dapat diunduh dari halaman pembayaran untuk melanjutkan atau menguji transaksi. Endpoint
+webhook memverifikasi signature, memeriksa status transaksi ke API Midtrans, dan hanya
+memperpanjang Premium untuk transaksi berhasil. Sandbox tidak menarik pembayaran nyata;
+pembayaran produksi membutuhkan
 persetujuan dan konfigurasi akun merchant terpisah.
 
 Jika belum ada model terverifikasi, server hanya menampilkan model demo (perlu ffmpeg).

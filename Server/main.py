@@ -546,6 +546,44 @@ def midtrans_request(method, path, payload=None):
     return result
 
 
+def midtrans_qr_data_url(qr_url):
+    parts = urlsplit(qr_url)
+    if (
+        parts.scheme != "https"
+        or parts.hostname != "api.sandbox.midtrans.com"
+        or parts.username
+        or parts.password
+    ):
+        raise HTTPException(502, "URL kode QR Midtrans Sandbox tidak valid.")
+
+    encoded_key = base64.b64encode(
+        f"{midtrans_server_key()}:".encode("utf-8")
+    ).decode("ascii")
+    request = Request(
+        qr_url,
+        headers={
+            "Accept": "image/png",
+            "Authorization": f"Basic {encoded_key}",
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(request, timeout=20) as response:
+            content_type = response.headers.get_content_type()
+            image = response.read(1024 * 1024 + 1)
+    except HTTPError as exc:
+        logger.warning("Midtrans QR endpoint returned HTTP %s", exc.code)
+        raise HTTPException(502, "Gagal mengambil gambar QR dari Midtrans.") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        logger.exception("Could not retrieve QR image from Midtrans Sandbox")
+        raise HTTPException(502, "Tidak dapat mengambil gambar QR dari Midtrans.") from exc
+
+    if content_type != "image/png" or len(image) > 1024 * 1024:
+        raise HTTPException(502, "Respons gambar QR Midtrans tidak valid.")
+    encoded_image = base64.b64encode(image).decode("ascii")
+    return f"data:{content_type};base64,{encoded_image}"
+
+
 def valid_midtrans_signature(payload, server_key):
     order_id = payload.get("order_id")
     status_code = payload.get("status_code")
@@ -712,6 +750,121 @@ def create_midtrans_payment(
             )
         raise
     return {"order_id": order_id, "redirect_url": checkout_url}
+
+
+@app.post("/payments/midtrans/charge", status_code=201)
+def charge_midtrans_payment(
+    months: int = Form(...),
+    payment_type: str = Form(...),
+    authorization: str = Header(default=""),
+):
+    if months not in {1, 12}:
+        raise HTTPException(400, "Pilih paket 1 bulan atau 1 tahun.")
+    if payment_type not in {"qris", "gopay"}:
+        raise HTTPException(400, "Metode harus QRIS atau GoPay.")
+    user = current_user(authorization)
+    midtrans_server_key()
+    amount = 49000 if months == 1 else 499000
+    order_id = f"suara-{uuid4().hex}"
+
+    with db() as conn:
+        conn.execute(
+            """INSERT INTO payments(user_id,plan,amount,status,provider,created_at,order_id)
+               VALUES(?,?,?,?,?,?,?)""",
+            (
+                user["id"], f"{months}_month", amount, "pending", "midtrans",
+                datetime.now(timezone.utc).isoformat(), order_id,
+            ),
+        )
+
+    try:
+        payload = {
+            "payment_type": payment_type,
+            "transaction_details": {
+                "order_id": order_id,
+                "gross_amount": amount,
+            },
+            "item_details": [{
+                "id": f"premium-{months}",
+                "price": amount,
+                "quantity": 1,
+                "name": f"SuaraKu Premium {months} bulan",
+            }],
+            "customer_details": {
+                "first_name": user["name"],
+                "email": user["email"],
+            },
+            "custom_expiry": {"expiry_duration": 15, "unit": "minute"},
+        }
+        frontend_url = os.environ.get(
+            "SUARAKU_FRONTEND_URL", "http://localhost:5173"
+        ).strip().rstrip("/")
+        if payment_type == "qris":
+            payload["qris"] = {"acquirer": "gopay"}
+        else:
+            payload["gopay"] = {
+                "enable_callback": True,
+                "callback_url": (
+                    f"{frontend_url}/#/langganan?order_id={quote(order_id, safe='')}"
+                ),
+            }
+
+        result = midtrans_request("POST", "/v2/charge", payload)
+        if str(result.get("status_code")) != "201":
+            logger.warning(
+                "Midtrans charge rejected with status %s",
+                result.get("status_code"),
+            )
+            raise HTTPException(
+                502,
+                f"Midtrans menolak transaksi: {result.get('status_message') or 'tidak diketahui'}.",
+            )
+
+        actions = result.get("actions", [])
+        if not isinstance(actions, list):
+            actions = []
+
+        def action_url(name):
+            action = next(
+                (item for item in actions if isinstance(item, dict) and item.get("name") == name),
+                {},
+            )
+            url = action.get("url", "")
+            if not isinstance(url, str):
+                return ""
+            parts = urlsplit(url)
+            if (
+                parts.scheme == "https"
+                and parts.hostname
+                and not parts.username
+                and not parts.password
+            ):
+                return url
+            return ""
+
+        qr_url = action_url("generate-qr-code") or action_url("generate-qr-code-v2")
+        deeplink_url = action_url("deeplink-redirect")
+        if payment_type == "qris" and not qr_url:
+            raise HTTPException(502, "Midtrans tidak mengirim kode QR.")
+        if payment_type == "gopay" and not (qr_url or deeplink_url):
+            raise HTTPException(502, "Midtrans tidak mengirim instruksi pembayaran GoPay.")
+
+        return {
+            "order_id": order_id,
+            "payment_type": payment_type,
+            "amount": amount,
+            "qr_url": qr_url,
+            "qr_data_url": midtrans_qr_data_url(qr_url) if qr_url else "",
+            "deeplink_url": deeplink_url,
+            "expiry_time": result.get("expiry_time"),
+        }
+    except HTTPException:
+        with db() as conn:
+            conn.execute(
+                "UPDATE payments SET status='failed' WHERE order_id=? AND status='pending'",
+                (order_id,),
+            )
+        raise
 
 
 @app.get("/payments/midtrans/status")

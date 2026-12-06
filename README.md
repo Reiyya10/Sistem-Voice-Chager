@@ -65,9 +65,11 @@ Dashboard Midtrans Sandbox (Settings > Configuration):
 - Aktifkan **QRIS**, **GoPay**, dan **Bank Transfer** di Settings > Payment Methods (Sandbox).
 
 **QRIS dan GoPay** dibuat lewat Midtrans Core API; kode QR tampil langsung di aplikasi dan
-status dicek otomatis tiap 3 detik. Untuk menguji di Sandbox: klik **Salin URL QR**, buka
-[simulator Midtrans](https://simulator.sandbox.midtrans.com/v2/qris/index), tempel URL, klik *Pay*.
-Premium langsung aktif. **Virtual Account** memakai halaman Snap Midtrans. Tidak ada uang sungguhan.
+status dicek otomatis tiap 3 detik. QR dapat diunduh, lalu untuk menguji Sandbox klik
+**Salin URL QR**, buka [simulator Midtrans](https://simulator.sandbox.midtrans.com/v2/qris/index),
+tempel URL, lalu klik *Pay*. GoPay juga dapat dilanjutkan lewat tautan aplikasinya.
+**Virtual Account** memakai halaman Snap Midtrans. Premium aktif setelah Midtrans mengonfirmasi
+pembayaran; Sandbox tidak menarik uang sungguhan.
 
 ### 2. Server RVC (laptop Windows + Cloudflare Tunnel)
 

@@ -137,6 +137,100 @@ class RegistrationTrialTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_midtrans_core_charge_returns_qr_for_qris_and_gopay(self):
+        for payment_type in ("qris", "gopay"):
+            with self.subTest(payment_type=payment_type):
+                client = TestClient(main.app)
+                user_response = client.post(
+                    "/auth/register",
+                    data={
+                        "name": "Sandbox User",
+                        "email": f"charge-{payment_type}@example.test",
+                        "password": "secure-password",
+                    },
+                )
+                token = user_response.json()["token"]
+                result = {
+                    "status_code": "201",
+                    "expiry_time": "2026-12-06 22:00:00",
+                    "actions": [
+                        {
+                            "name": "generate-qr-code",
+                            "url": "https://api.sandbox.midtrans.com/v2/test/qr-code",
+                        },
+                        {
+                            "name": "deeplink-redirect",
+                            "url": "https://simulator.sandbox.midtrans.com/gopay",
+                        },
+                    ],
+                }
+                with patch.dict(os.environ, {
+                    "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
+                    "SUARAKU_FRONTEND_URL": "https://suaraku.example",
+                }):
+                    with patch.object(main, "midtrans_request", return_value=result) as request:
+                        with patch.object(
+                            main,
+                            "midtrans_qr_data_url",
+                            return_value="data:image/png;base64,dGVzdA==",
+                        ):
+                            response = client.post(
+                                "/payments/midtrans/charge",
+                                data={"months": "1", "payment_type": payment_type},
+                                headers={"Authorization": f"Bearer {token}"},
+                            )
+
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.json()["payment_type"], payment_type)
+                self.assertEqual(response.json()["amount"], 49000)
+                self.assertEqual(
+                    response.json()["qr_data_url"],
+                    "data:image/png;base64,dGVzdA==",
+                )
+                self.assertEqual(request.call_args.args[1], "/v2/charge")
+                payload = request.call_args.args[2]
+                self.assertEqual(payload["payment_type"], payment_type)
+                self.assertEqual(payload["transaction_details"]["gross_amount"], 49000)
+                if payment_type == "qris":
+                    self.assertEqual(payload["qris"], {"acquirer": "gopay"})
+                else:
+                    self.assertTrue(payload["gopay"]["callback_url"].startswith(
+                        "https://suaraku.example/#/langganan?order_id="
+                    ))
+
+    def test_midtrans_gopay_charge_can_use_deeplink_without_qr(self):
+        client = TestClient(main.app)
+        user_response = client.post(
+            "/auth/register",
+            data={
+                "name": "Sandbox User",
+                "email": "gopay-deeplink@example.test",
+                "password": "secure-password",
+            },
+        )
+        with patch.dict(os.environ, {
+            "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
+        }):
+            with patch.object(main, "midtrans_request", return_value={
+                "status_code": "201",
+                "actions": [{
+                    "name": "deeplink-redirect",
+                    "url": "https://simulator.sandbox.midtrans.com/gopay",
+                }],
+            }):
+                response = client.post(
+                    "/payments/midtrans/charge",
+                    data={"months": "1", "payment_type": "gopay"},
+                    headers={"Authorization": f"Bearer {user_response.json()['token']}"},
+                )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["qr_data_url"], "")
+        self.assertEqual(
+            response.json()["deeplink_url"],
+            "https://simulator.sandbox.midtrans.com/gopay",
+        )
+
     def test_midtrans_payment_stays_pending_until_verified_and_is_idempotent(self):
         client, token, user, order_id = self.create_user_and_payment(
             "sandbox-payment@example.test"

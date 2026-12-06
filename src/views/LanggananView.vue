@@ -14,7 +14,7 @@ const paymentMethods = [
 ]
 const SIMULATOR = {
   qris: 'https://simulator.sandbox.midtrans.com/v2/qris/index',
-  gopay: 'https://simulator.sandbox.midtrans.com/v2/qris/index',
+  gopay: 'https://simulator.sandbox.midtrans.com/v2/gopay/index',
 }
 const pendingOrderId = ref('')
 const paymentStatus = ref('')
@@ -86,6 +86,14 @@ async function copyQrUrl() {
   } catch {
     toast('Gagal menyalin. Klik kanan gambar QR lalu salin alamat gambar.')
   }
+}
+
+function downloadQr() {
+  if (!qr.value?.qr_data_url) return
+  const link = document.createElement('a')
+  link.href = qr.value.qr_data_url
+  link.download = `${qr.value.order_id}-qr.png`
+  link.click()
 }
 
 async function checkPayment(silent = false) {
@@ -169,20 +177,22 @@ onBeforeUnmount(stopPolling)
           <button class="text-slate-400 hover:text-white" aria-label="Tutup" @click="closeQr"><i class="fa-solid fa-xmark text-xl"></i></button>
         </div>
         <p class="text-slate-300">{{ qr.planName }} · <span class="font-bold text-white">{{ rupiah(qr.amount) }}</span></p>
-        <div class="mx-auto w-64 rounded-xl bg-white p-3">
-          <img :src="qr.qr_url" alt="Kode QR pembayaran" class="h-full w-full" />
+        <div v-if="qr.qr_data_url || qr.qr_url" class="mx-auto w-64 rounded-xl bg-white p-3">
+          <img :src="qr.qr_data_url || qr.qr_url" alt="Kode QR pembayaran" class="h-full w-full" />
         </div>
         <p v-if="remaining" class="text-sm text-slate-400">Berlaku <span class="font-mono text-amber-300">{{ remaining }}</span></p>
         <p class="text-sm text-slate-300"><i class="fa-solid fa-circle-notch fa-spin text-violet-300"></i> Menunggu pembayaran… halaman ini otomatis diperbarui.</p>
         <a v-if="qr.payment_type === 'gopay' && qr.deeplink_url" :href="qr.deeplink_url" class="btn-green block w-full" target="_blank" rel="noopener">Buka aplikasi GoPay</a>
-        <div class="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-left text-sm text-sky-100">
+        <div v-if="qr.qr_url" class="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-left text-sm text-sky-100">
           <p class="font-semibold"><i class="fa-solid fa-flask"></i> Mode Sandbox</p>
           <p class="mt-1">QR ini tidak bisa dibayar dengan aplikasi asli. Untuk menguji: salin URL QR, buka simulator Midtrans, tempel URL-nya, lalu klik <em>Pay</em>.</p>
           <div class="mt-2 flex flex-wrap gap-2">
             <button class="btn-ghost px-3 py-1 text-sm" @click="copyQrUrl"><i class="fa-regular fa-copy"></i> Salin URL QR</button>
+            <button v-if="qr.qr_data_url" class="btn-ghost px-3 py-1 text-sm" @click="downloadQr"><i class="fa-solid fa-download"></i> Unduh QR</button>
             <a :href="SIMULATOR[qr.payment_type]" target="_blank" rel="noopener" class="btn-ghost px-3 py-1 text-sm"><i class="fa-solid fa-up-right-from-square"></i> Buka simulator</a>
           </div>
         </div>
+        <p v-else-if="qr.payment_type === 'gopay'" class="text-sm text-slate-300">Lanjutkan pembayaran melalui aplikasi GoPay. Status pembayaran akan diperbarui otomatis.</p>
         <button class="btn-primary w-full" :disabled="checkingPayment" @click="checkPayment()">{{ checkingPayment ? 'Memeriksa...' : 'Saya sudah bayar' }}</button>
       </div>
     </div>

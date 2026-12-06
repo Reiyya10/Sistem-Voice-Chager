@@ -164,6 +164,36 @@ async function midtransRequest(method, path, payload) {
   return result
 }
 
+async function midtransQrDataUrl(url) {
+  let qrUrl
+  try { qrUrl = new URL(url) } catch { throw new HttpError(502, 'URL kode QR Midtrans Sandbox tidak valid.') }
+  if (qrUrl.protocol !== 'https:' || qrUrl.host !== 'api.sandbox.midtrans.com' || qrUrl.username || qrUrl.password) {
+    throw new HttpError(502, 'URL kode QR Midtrans Sandbox tidak valid.')
+  }
+
+  const auth = Buffer.from(`${midtransServerKey()}:`).toString('base64')
+  let response
+  try {
+    response = await fetch(qrUrl, {
+      headers: { Accept: 'image/png', Authorization: `Basic ${auth}` },
+      signal: AbortSignal.timeout(20000),
+    })
+  } catch {
+    throw new HttpError(502, 'Tidak dapat mengambil gambar QR dari Midtrans.')
+  }
+  if (!response.ok) {
+    console.warn('Midtrans QR endpoint returned HTTP', response.status)
+    throw new HttpError(502, 'Gagal mengambil gambar QR dari Midtrans.')
+  }
+
+  const contentType = (response.headers.get('content-type') || '').split(';')[0]
+  const image = Buffer.from(await response.arrayBuffer())
+  if (contentType !== 'image/png' || image.length > 1024 * 1024) {
+    throw new HttpError(502, 'Respons gambar QR Midtrans tidak valid.')
+  }
+  return `data:${contentType};base64,${image.toString('base64')}`
+}
+
 function validMidtransSignature(payload, serverKey) {
   const { order_id, status_code, gross_amount, signature_key } = payload
   if ([order_id, status_code, gross_amount, signature_key].some((v) => v === undefined || v === null)) return false
@@ -332,16 +362,24 @@ async function chargePayment(req) {
     const actions = Array.isArray(result.actions) ? result.actions : []
     const action = (name) => {
       const url = actions.find((a) => a?.name === name)?.url
-      try { return url && new URL(url).protocol === 'https:' ? url : '' } catch { return '' }
+      try {
+        const parsed = new URL(url)
+        return parsed.protocol === 'https:' ? parsed.toString() : ''
+      } catch { return '' }
     }
     const qrUrl = action('generate-qr-code') || action('generate-qr-code-v2')
-    if (!qrUrl) throw new HttpError(502, 'Midtrans tidak mengirim kode QR.')
+    const deeplinkUrl = action('deeplink-redirect')
+    if (paymentType === 'qris' && !qrUrl) throw new HttpError(502, 'Midtrans tidak mengirim kode QR.')
+    if (paymentType === 'gopay' && !qrUrl && !deeplinkUrl) {
+      throw new HttpError(502, 'Midtrans tidak mengirim instruksi pembayaran GoPay.')
+    }
     return json(201, {
       order_id: orderId,
       payment_type: paymentType,
       amount: plan.amount,
       qr_url: qrUrl,
-      deeplink_url: action('deeplink-redirect'),
+      qr_data_url: qrUrl ? await midtransQrDataUrl(qrUrl) : '',
+      deeplink_url: deeplinkUrl,
       expiry_time: result.expiry_time || null,
     })
   } catch (error) {
