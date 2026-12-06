@@ -506,13 +506,6 @@ def midtrans_server_key():
     return key
 
 
-def midtrans_signature_secret_key():
-    key = os.environ.get("MIDTRANS_SIGNATURE_SECRET_KEY", "").strip()
-    if not key:
-        raise HTTPException(503, "MIDTRANS_SIGNATURE_SECRET_KEY belum dikonfigurasi di server.")
-    return key
-
-
 def midtrans_request(method, path, payload=None):
     server_key = midtrans_server_key()
     encoded_key = base64.b64encode(f"{server_key}:".encode("utf-8")).decode("ascii")
@@ -876,7 +869,7 @@ def midtrans_payment_status(order_id: str, authorization: str = Header(default="
 @app.post("/payments/midtrans/notification")
 def midtrans_notification(payload: dict = Body(...)):
     if not isinstance(payload, dict) or not valid_midtrans_signature(
-        payload, midtrans_signature_secret_key()
+        payload, midtrans_server_key()
     ):
         raise HTTPException(403, "Notifikasi pembayaran Midtrans tidak valid.")
     order_id = payload.get("order_id")

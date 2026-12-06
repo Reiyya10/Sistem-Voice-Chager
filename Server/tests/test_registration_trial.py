@@ -252,9 +252,9 @@ class RegistrationTrialTests(unittest.TestCase):
             "status_code": "200",
             "gross_amount": "49000.00",
         }
-        signature_secret = "sandbox-signature-secret-test-key"
+        server_key = "SB-Mid-server-sandbox-test-key"
         payload["signature_key"] = hashlib.sha512(
-            f"{order_id}20049000.00{signature_secret}".encode("utf-8")
+            f"{order_id}20049000.00{server_key}".encode("utf-8")
         ).hexdigest()
         verified_status = {
             "order_id": order_id,
@@ -264,10 +264,7 @@ class RegistrationTrialTests(unittest.TestCase):
             "fraud_status": "accept",
         }
 
-        with patch.dict(os.environ, {
-            "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
-            "MIDTRANS_SIGNATURE_SECRET_KEY": signature_secret,
-        }):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": server_key}):
             with patch.object(main, "midtrans_request", return_value=verified_status) as request:
                 notification = client.post(
                     "/payments/midtrans/notification",
@@ -298,10 +295,7 @@ class RegistrationTrialTests(unittest.TestCase):
         client, _, _, order_id = self.create_user_and_payment(
             "bad-signature@example.test"
         )
-        with patch.dict(os.environ, {
-            "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
-            "MIDTRANS_SIGNATURE_SECRET_KEY": "sandbox-signature-secret-test-key",
-        }):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key"}):
             with patch.object(main, "midtrans_request") as request:
                 response = client.post(
                     "/payments/midtrans/notification",
@@ -324,15 +318,12 @@ class RegistrationTrialTests(unittest.TestCase):
             "status_code": "200",
             "gross_amount": "49000.00",
         }
-        signature_secret = "sandbox-signature-secret-test-key"
+        server_key = "SB-Mid-server-sandbox-test-key"
         payload["signature_key"] = hashlib.sha512(
-            f"{order_id}20049000.00{signature_secret}".encode("utf-8")
+            f"{order_id}20049000.00{server_key}".encode("utf-8")
         ).hexdigest()
 
-        with patch.dict(os.environ, {
-            "MIDTRANS_SERVER_KEY": "SB-Mid-server-sandbox-test-key",
-            "MIDTRANS_SIGNATURE_SECRET_KEY": signature_secret,
-        }):
+        with patch.dict(os.environ, {"MIDTRANS_SERVER_KEY": server_key}):
             with patch.object(main, "midtrans_request", return_value={
                 "order_id": order_id,
                 "currency": "IDR",
