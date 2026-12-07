@@ -12,10 +12,13 @@ async function submit() {
   err.pass = f.pass.length < 8 ? 'Minimal 8 karakter' : ''
   if (err.nama || err.email || err.pass) return
   try {
-    if (tab.value === 'masuk') await apiLogin(f.email, f.pass)
+    const signingIn = tab.value === 'masuk'
+    if (signingIn) await apiLogin(f.email, f.pass)
     else await apiRegister(f.nama, f.email, f.pass)
-    toast(tab.value === 'masuk' ? 'Berhasil masuk.' : 'Akun berhasil dibuat. Premium gratis aktif selama 3 bulan.')
-    router.push('/voice-changer')
+    toast(signingIn
+      ? 'Berhasil masuk.'
+      : 'Akun berhasil dibuat. Premium belum aktif; berlangganan untuk menggunakan RVC.')
+    router.push(signingIn ? '/voice-changer' : '/langganan')
   } catch (e) {
     err.pass = e.message
   }
