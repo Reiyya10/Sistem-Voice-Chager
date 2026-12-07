@@ -21,7 +21,6 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("SUARAKU_DB", os.path.join(BASE, "suaraku.db"))
 MODEL_ROOT = os.environ.get("SUARAKU_MODEL_ROOT", BASE)
 MAX_BYTES = 10 * 1024 * 1024
-TRIAL_DAYS = 90
 DEMO = {"id": "demo", "name": "Demo server (tanpa AI, tes koneksi)", "owner": "SuaraKu", "license": "Bawaan"}
 logger = logging.getLogger(__name__)
 
@@ -430,25 +429,20 @@ def register(name: str = Form(...), email: str = Form(...), password: str = Form
     if len(password) < 8:
         raise HTTPException(400, "Password minimal 8 karakter.")
     now = datetime.now(timezone.utc)
-    premium_until = now + timedelta(days=TRIAL_DAYS)
     token = secrets.token_urlsafe(32)
     try:
         with db() as conn:
             cursor = conn.execute(
                 "INSERT INTO users(name,email,password_hash,premium_until,created_at) VALUES(?,?,?,?,?)",
-                (name, email, hash_password(password), premium_until.isoformat(), now.isoformat()),
+                (name, email, hash_password(password), None, now.isoformat()),
             )
             user_id = cursor.lastrowid
             conn.execute("INSERT INTO sessions(token,user_id,created_at) VALUES(?,?,?)",
                          (token, user_id, now.isoformat()))
-            conn.execute(
-                "INSERT INTO payments(user_id,plan,amount,status,provider,created_at) VALUES(?,?,?,?,?,?)",
-                (user_id, "3_month_trial", 0, "trial", "suaraku", now.isoformat()),
-            )
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Email sudah terdaftar.")
     return {"token": token, "user": account_payload({
-        "id": user_id, "name": name, "email": email, "premium_until": premium_until.isoformat(),
+        "id": user_id, "name": name, "email": email, "premium_until": None,
     })}
 
 

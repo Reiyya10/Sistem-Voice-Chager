@@ -106,9 +106,9 @@ menampilkan peringatan sertifikat, pastikan CA sudah dipercaya dan mulai ulang b
 
 Server menyimpan akun, session, paket, dan masa aktif Premium di `Server/suaraku.db`
 (SQLite). Registrasi dan login tersedia melalui API `/auth/register` dan `/auth/login`.
-Setiap akun baru memperoleh trial Premium selama 90 hari; trial dicatat di tabel
-`payments` dengan status `trial`. Akses RVC otomatis berakhir saat masa trial habis.
-Endpoint RVC `/convert` dan `/live` hanya menerima pengguna dengan Premium aktif.
+Akun baru tidak memperoleh Premium otomatis. Premium aktif setelah pembayaran
+Midtrans berhasil dikonfirmasi; endpoint RVC `/convert` dan `/live` hanya menerima
+pengguna dengan Premium aktif.
 Pembayaran dibuat melalui Midtrans Snap Sandbox. QRIS dan GoPay memakai Midtrans Core API; Virtual Account memakai halaman Snap Midtrans.
 QRIS dapat diunduh dari halaman pembayaran untuk melanjutkan atau menguji transaksi. Endpoint
 webhook memverifikasi signature, memeriksa status transaksi ke API Midtrans, dan hanya

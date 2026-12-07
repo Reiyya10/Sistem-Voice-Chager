@@ -28,7 +28,7 @@ class RegistrationTrialTests(unittest.TestCase):
                 main.midtrans_server_key()
         self.assertEqual(error.exception.status_code, 503)
 
-    def test_new_account_receives_90_day_premium_trial(self):
+    def test_new_account_is_not_premium_until_payment(self):
         client = TestClient(main.app)
         response = client.post(
             "/auth/register",
@@ -41,10 +41,8 @@ class RegistrationTrialTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         user = response.json()["user"]
-        self.assertTrue(user["premium"])
-        remaining = datetime.fromisoformat(user["premium_until"]) - datetime.now(timezone.utc)
-        self.assertGreater(remaining, timedelta(days=89))
-        self.assertLessEqual(remaining, timedelta(days=90))
+        self.assertFalse(user["premium"])
+        self.assertIsNone(user["premium_until"])
 
         duplicate = client.post(
             "/auth/register",
@@ -57,11 +55,40 @@ class RegistrationTrialTests(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 409)
 
         with main.db() as conn:
-            trials = conn.execute(
+            payments = conn.execute(
                 "SELECT plan, amount, status FROM payments WHERE user_id=?",
                 (user["id"],),
             ).fetchall()
-        self.assertEqual([tuple(row) for row in trials], [("3_month_trial", 0, "trial")])
+        self.assertEqual(payments, [])
+
+    def test_nonpremium_user_cannot_use_rvc_convert_or_live(self):
+        client = TestClient(main.app)
+        response = client.post(
+            "/auth/register",
+            data={
+                "name": "Free User",
+                "email": "free-rvc@example.test",
+                "password": "secure-password",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        token = response.json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        conversion = client.post(
+            "/convert",
+            data={"model_id": "demo"},
+            files={"audio": ("input.wav", b"audio", "audio/wav")},
+            headers=headers,
+        )
+        self.assertEqual(conversion.status_code, 403)
+        self.assertIn("Premium", conversion.json()["detail"])
+
+        with client.websocket_connect("/live") as websocket:
+            websocket.send_json({"access_token": token, "model_id": "demo"})
+            live_error = websocket.receive_json()
+        self.assertEqual(live_error["type"], "error")
+        self.assertIn("Premium", live_error["message"])
 
     def create_user_and_payment(self, email):
         client = TestClient(main.app)
@@ -245,7 +272,8 @@ class RegistrationTrialTests(unittest.TestCase):
             "/auth/account",
             headers={"Authorization": f"Bearer {token}"},
         ).json()
-        self.assertEqual(account_before_payment["premium_until"], user["premium_until"])
+        self.assertFalse(account_before_payment["premium"])
+        self.assertIsNone(account_before_payment["premium_until"])
 
         payload = {
             "order_id": order_id,
@@ -281,9 +309,10 @@ class RegistrationTrialTests(unittest.TestCase):
             headers={"Authorization": f"Bearer {token}"},
         ).json()
         self.assertTrue(account["premium"])
-        original_until = datetime.fromisoformat(user["premium_until"])
         extended_until = datetime.fromisoformat(account["premium_until"])
-        self.assertGreaterEqual(extended_until - original_until, timedelta(days=29))
+        remaining = extended_until - datetime.now(timezone.utc)
+        self.assertGreater(remaining, timedelta(days=29))
+        self.assertLessEqual(remaining, timedelta(days=30))
         with main.db() as conn:
             payment = conn.execute(
                 "SELECT status FROM payments WHERE order_id=?",

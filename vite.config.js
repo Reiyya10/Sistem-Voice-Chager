@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   // Akun & pembayaran saat dev memakai Netlify Function yang sudah ter-deploy,
   // sehingga akun yang sama berlaku untuk dev, situs live, dan server RVC.
-  const accountApi = (env.DEV_ACCOUNT_API || 'https://sistem-voice-chager.netlify.app').replace(/\/+$/, '')
+  const accountApi = (env.DEV_ACCOUNT_API || 'https://voice-changer-1227eb.netlify.app').replace(/\/+$/, '')
   return {
     base: './',
     plugins: [vue(), tailwindcss()],

@@ -22,8 +22,8 @@ export const plans = [
 ]
 
 const KEY = 'suaraku-state'
-// Akun dan pembayaran: saat development diproksikan Vite ke server Python,
-// saat production ditangani Netlify Function di /api (netlify/functions/api.mjs).
+// Akun dan pembayaran memakai Netlify Function; Vite memproksikan /api ke
+// Netlify saat development, sedangkan production memanggil /api langsung.
 const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 const RECORDING_DB = 'suaraku-recordings'
 const RECORDING_STORE = 'recordings'

@@ -5,7 +5,6 @@
 import { createHash, pbkdf2Sync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { getStore } from '@netlify/blobs'
 
-const TRIAL_DAYS = 90
 const PLANS = { 1: { amount: 49000, days: 30 }, 12: { amount: 499000, days: 365 } }
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -97,7 +96,7 @@ async function register(req) {
     name,
     email,
     password_hash: hashPassword(password),
-    premium_until: new Date(now.getTime() + TRIAL_DAYS * DAY_MS).toISOString(),
+    premium_until: null,
     created_at: now.toISOString(),
     applied_orders: [],
   }
