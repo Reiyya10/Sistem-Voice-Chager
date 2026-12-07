@@ -147,8 +147,26 @@ async function midtransRequest(method, path, payload) {
     throw new HttpError(502, 'Tidak dapat menghubungi Midtrans Sandbox.')
   }
   if (!response.ok) {
-    console.warn('Midtrans Sandbox returned HTTP', response.status)
-    throw new HttpError(502, 'Gateway Midtrans Sandbox menolak permintaan.')
+    const rejection = await response.json().catch(() => null)
+    const providerCode = rejection && (typeof rejection.status_code === 'string' || typeof rejection.status_code === 'number')
+      ? String(rejection.status_code).slice(0, 40)
+      : ''
+    const messages = [
+      typeof rejection?.status_message === 'string' ? rejection.status_message : '',
+      ...(Array.isArray(rejection?.error_messages)
+        ? rejection.error_messages.filter((message) => typeof message === 'string')
+        : []),
+    ]
+    const detail = messages.join('; ').replace(/\s+/g, ' ').slice(0, 300)
+    console.warn('Midtrans Sandbox returned HTTP', response.status, {
+      status_code: providerCode || undefined,
+      message: detail || undefined,
+    })
+    const reason = [
+      `Midtrans Sandbox menolak permintaan (HTTP ${response.status}${providerCode ? `, kode ${providerCode}` : ''})`,
+      detail,
+    ].filter(Boolean).join(': ')
+    throw new HttpError(502, reason)
   }
   const result = await response.json().catch(() => null)
   if (!result || typeof result !== 'object' || Array.isArray(result)) {

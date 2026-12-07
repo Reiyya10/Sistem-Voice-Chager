@@ -70,7 +70,10 @@ Write-Host "URL tunnel: $publicUrl"
 # Tunggu DNS tunnel siap
 $deadline = (Get-Date).AddSeconds(60)
 while (-not (Test-Health $publicUrl)) {
-    if ((Get-Date) -gt $deadline) { Write-Host "Peringatan: $publicUrl/health belum bisa diakses, tetap didaftarkan." -ForegroundColor Yellow; break }
+    if ((Get-Date) -gt $deadline) {
+        if (-not $tunnel.HasExited) { $tunnel.Kill() }
+        Stop-WithMessage "URL tunnel tidak merespons di $publicUrl/health. Server RVC belum dapat diakses dari internet."
+    }
     Start-Sleep -Seconds 3
 }
 
