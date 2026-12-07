@@ -79,7 +79,7 @@ function useRvcModel() {
             </span>
             <span class="font-semibold">{{ model.name }}</span>
             <span class="text-xs text-slate-400">Model AI (RVC)</span>
-            <span class="text-xs text-slate-300">Izin: {{ model.owner }}</span>
+            <span class="text-xs text-slate-300">By: {{ model.owner }}</span>
           </button>
         </div>
         <div v-else class="card text-center">
@@ -100,7 +100,7 @@ function useRvcModel() {
           <i v-else class="fa-solid fa-wave-square text-4xl" aria-hidden="true"></i>
         </span>
         <h2 class="text-xl font-bold">{{ selectedRvcModel?.name || 'Pilih Model RVC' }}</h2>
-        <p v-if="selectedRvcModel" class="text-sm text-slate-400">Izin: {{ selectedRvcModel.owner }}</p>
+        <p v-if="selectedRvcModel" class="text-sm text-slate-400">By: {{ selectedRvcModel.owner }}</p>
         <p v-else class="text-sm text-slate-400">Pilih model untuk menggunakannya di Voice Changer.</p>
         <button class="btn-green w-full text-lg" :disabled="!selectedRvcModel" @click="useRvcModel">GUNAKAN</button>
       </aside>
